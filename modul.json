@@ -1,0 +1,12 @@
+{
+  "modul": "t2med",
+  "version": "1.8.1",
+  "schnittstelle": 1,
+  "installer": "installer/install.sh",
+  "funktionen": ["middleware", "app_anbindung"],
+  "abhaengigkeiten": {},
+  "kompatibilitaet": {
+    "kienzlefon": ">=2.6.10",
+    "kienzlefon-app": ">=3.8.2"
+  }
+}

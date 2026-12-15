@@ -53,7 +53,7 @@ class AppSetup(unittest.TestCase):
     def test_service_key_exists_before_installer_checks_service_configuration(self):
         shell = (ROOT/'installer/install.sh').read_text()
         start = shell.index('publish_phone_file() {')
-        stop = shell.index('if [ -f "$UNIT_FILE" ]; then UNIT_EXISTED', start)
+        stop = shell.index('if [ "$KEEP_UNIT" -eq 0 ]; then', start)
         self.assertNotIn('--check-config', shell[:start])
         provision = shell[start:stop].replace('/usr/bin/php', 'php')
         self.assertIn('runuser -u "$SERVICE_USER" -- php "$APP_DIR/bin/server.php"', provision)

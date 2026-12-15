@@ -79,6 +79,10 @@
     "pbx_id": ""
   },
   "telephony_control": {
+    "mode": "legacy",
+    "installation_id": "",
+    "tls_fingerprint": "",
+    "source_ip": "",
     "enabled": false,
     "base_url": "http://127.0.0.1:8767",
     "token_file": "/etc/kienzlefon-t2med/control.token",

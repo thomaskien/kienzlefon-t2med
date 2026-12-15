@@ -14,7 +14,7 @@ class ControlDirectoryTests(unittest.TestCase):
         start=source.index('\nCONTROL_DIR=$(run_configure control-directory')
         end=source.index('\nrun_configure paths "$PLANNED_CONFIG"',start)
         block=source[start:end]
-        render=next(x for x in source.splitlines() if x.startswith('sed -e ') and '@@CONTROL_DIR@@' in x)
+        render=next(x for x in source.splitlines() if x.lstrip().startswith('sed -e ') and '@@CONTROL_DIR@@' in x)
         for enabled in (False,True):
             with self.subTest(enabled=enabled), tempfile.TemporaryDirectory(prefix='kf-control-install-') as temp:
                 root=Path(temp);c=json.loads((ROOT/'config.example.json').read_text());journal=root/'private'/'requests.sqlite'

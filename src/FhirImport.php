@@ -97,6 +97,7 @@ final class FhirImport
                     $this->completed = $event;
                 } elseif (($event['type'] ?? '') === 'error') {
                     $messages = ['auth'=>'FHIR-Zugang abgewiesen oder abgelaufen. Bitte erneut aus T2med starten.','network'=>'FHIR-Server nicht erreichbar oder Zertifikatsprüfung fehlgeschlagen.','invalid_data'=>'FHIR-Bestand ist unvollständig oder widersprüchlich.','limit'=>'FHIR-Abgleich hat ein Größen- oder Zeitlimit erreicht.','config'=>'FHIR-Import-Binary oder Serverkonfiguration ist unvollständig.'];
+                    $messages['connect_unavailable'] = 'Kienzlefon Connect fehlt auf dem Server oder lässt sich nicht starten.';
                     $this->fail($messages[$event['code'] ?? ''] ?? 'FHIR-Abgleich fehlgeschlagen.'); return;
                 } else throw new \RuntimeException();
             }

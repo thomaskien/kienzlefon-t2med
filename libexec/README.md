@@ -1,16 +1,8 @@
-# FHIR-Import-Binaries
+# Werkzeuge für den Telefonbuchimport
 
-`fhir-importer-linux-amd64` und `fhir-importer-linux-arm64` enthalten den für die
-erste Integration vereinbarten T2med-Demo-API-Key. Der Installer kopiert die
-passende Datei als `fhir-importer`. Es wird keine Schlüsseldatei installiert.
+Für Linux amd64 und arm64 enthält dieses Verzeichnis jeweils zwei Programme. Der Installer prüft die Importer gegen `SHA256SUMS` und die Connect-Programme gegen `SHA256SUMS.connect`. Er installiert beide Programme für die Architektur des Middleware-Servers.
 
-Der Quellcode steht unter `fhir-importer/`. Zum Neubau liest `build.sh` den
-API-Key über stdin; Ausgabe und Plattform können als Argumente übergeben werden:
+- `fhir-importer` verarbeitet FHIR-Bundles und liefert Patientendaten an die Middleware.
+- `kienzlefon-connect` hält den T2med-API-Key für Kienzlefon und liest die angeforderte Seite über HTTPS. Der Importer startet das Programm aus seinem eigenen Verzeichnis.
 
-```sh
-./fhir-importer/build.sh /absoluter/ausgabepfad linux amd64
-```
-
-Eine kontrollierte Quelle muss den Schlüssel an stdin liefern. Der Schlüssel
-gehört nicht in Kommandozeilenargumente, Sourcecode oder Build-Logs. Der Build
-benötigt Go, aber keine zusätzlichen Module oder Netzwerkdownloads.
+[Build-Anleitung für beide Programme](../fhir-importer/README.md)

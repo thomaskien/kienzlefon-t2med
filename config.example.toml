@@ -76,9 +76,14 @@ database_path = "/var/lib/kienzlefon-t2med/call-statistics.sqlite"
 timezone = "Europe/Berlin"
 pbx_id = ""
 
-# Anlagen-Control-API (Vertrag 1.0.2); separat von AMI und Admininterface.
+# Control v2 für Kienzlefon ab 3.2 und Bestandsmodus für ältere Anlagen.
 [telephony_control]
 enabled = false
+# Der Installer setzt für Kienzlefon ab 3.2 mode = "unified" und einen einzigen Dienstzugang.
+mode = "legacy"
+installation_id = ""
+tls_fingerprint = ""
+source_ip = ""
 base_url = "http://127.0.0.1:8767"
 token_file = "/etc/kienzlefon-t2med/control.token"
 routing_token_file = ""
@@ -86,7 +91,8 @@ legacy_routing = false
 pbx_id = ""
 request_database = "/var/lib/kienzlefon-t2med/routing-requests.sqlite"
 
-# Nur serverseitiger App-Zugriff auf Overview und Rufgruppensteuerung.
+# Serverseitiger App-Zugriff. Die Berechtigungen für GDT und Rufgruppen
+# legen kein Telefon fest. Die Auswahl erfolgt persönlich aus dem Fon-Verzeichnis.
 [app_access]
 enabled = false
 token_file = "/etc/kienzlefon-t2med/app.token"

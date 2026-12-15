@@ -1,6 +1,7 @@
 """Explicit Fon handoffs must fail closed without logging their contents."""
 from pathlib import Path
 import os
+import json
 import subprocess
 import tempfile
 import tomllib
@@ -13,6 +14,14 @@ SECRET = tomllib.loads(FIXTURE)['ami']['secret']
 
 
 class AmiConnectionTests(unittest.TestCase):
+    def test_control_handoff_cannot_enable_ami_or_old_call_control(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp)/"export.toml"
+            for path in ("/control/v2", "/control/v1"):
+                export.write_text(FIXTURE + f'\n[call_control]\nschema_version=2\npath="{path}"\npbx_id="praxis"\n')
+                export.chmod(0o600)
+                self.rejected(["--dry-run","--ami-connection-file",str(export)],"Control-v2-Dienstzugang")
+
     def rejected(self, args, diagnostic, env=None):
         result = subprocess.run(INSTALL + args, text=True, capture_output=True, env=env)
         self.assertNotEqual(result.returncode, 0)

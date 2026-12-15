@@ -141,16 +141,17 @@ test('Control: future response properties are discarded, never exposed',function
     $reply=['request'=>null,'error'=>(new ControlError('request_not_found'))->payload()];eq(Contract::project('CommandResponse',$reply),$reply);
 });
 
-test('Practice inbox and phone have separate scopes, exact patient selection and both transfer modes',function(){
+test('Practice inbox and GDT remain separate without a Control v2 phone',function(){
     [$dir,$c]=controlEnv();
     $base=$dir.'/app.token';
-    $c['app_access']=['enabled'=>true,'token_file'=>$base,'allowed_clients'=>[],'allowed_networks'=>['127.0.0.1/32']];
+    $c['app_access']=array_replace($c['app_access'],['enabled'=>true,'token_file'=>$base,'allowed_clients'=>[],'allowed_networks'=>['127.0.0.1/32']]);
     $keys=['lookup'=>bin2hex(random_bytes(32)), 'workplace'=>bin2hex(random_bytes(32))];
     foreach ($keys as $role=>$key) {file_put_contents($base.'.'.$role,$key);chmod($base.'.'.$role,0600);}
     $api=new HttpApi(new Runtime($c,true));
     $req=static function(string $action,string $role,array $data)use($api,$keys){
         $r=settled(React\Promise\resolve($api(new ServerRequest('POST','http://localhost:8766/api/v1/practice/'.$action,
-            ['Authorization'=>'Bearer '.$keys[$role],'Content-Type'=>'application/json'],json_encode($data),'1.1',['REMOTE_ADDR'=>'127.0.0.1']))));
+            ['Authorization'=>'Bearer '.$keys[$role],'Content-Type'=>'application/json',
+             'X-Kienzlefon-User'=>str_repeat('a',64),'X-Kienzlefon-Pbx-Id'=>'test-pbx','X-Kienzlefon-GDT-Extension'=>'201'],json_encode($data),'1.1',['REMOTE_ADDR'=>'127.0.0.1']))));
         return [$r->getStatusCode(),json_decode((string)$r->getBody(),true)];
     };
     $uuid=static fn()=>sprintf('00000000-0000-4000-8000-%012x',random_int(1,PHP_INT_MAX>>20));
@@ -163,65 +164,15 @@ test('Practice inbox and phone have separate scopes, exact patient selection and
         eq($status,200); eq($matches['status'],'ambiguous');
         eq(array_column($matches['treffer'],'patientennummer'),[90002,90003]);
         eq($matches['treffer'][0]['geburtsdatum'],'1977-08-03');
-        eq($req('patient','workplace',$seat+$phone+['patient_number'=>90001,'request_id'=>$uuid()])[0],400);
-        eq($req('patient','workplace',$seat+$phone+['patient_number'=>90003,'request_id'=>$uuid()])[0],200);
-        $call=$req('desk','workplace',$seat)[1]['calls'][0];
-        eq($call['can_transfer'],true);
+        eq($req('patient','workplace',$phone+['patient_number'=>90001,'request_id'=>$uuid()])[0],400);
+        eq($req('patient','workplace',$phone+['patient_number'=>90003,'request_id'=>$uuid()])[0],200);
         eq($matches['namensfelder'],true);
-        eq($call['treffer'],[['patientennummer'=>90001,'vorname'=>'Clara','nachname'=>'Sommer','name'=>'Clara Sommer','geburtsdatum'=>'1984-04-12']]);
-        eq($req('dial','workplace',$seat+['number'=>'202','request_id'=>$uuid()])[1]['extension'],'201');
-        foreach (['cancel','complete','blind'] as $end) {
-            $id=$uuid(); $input=$seat+['call_id'=>'demo-3','request_id'=>$id,'target_type'=>'internal','target'=>'202','mode'=>$end==='blind'?'blind':'attended'];
-            [$status,$job]=$req('transfer','workplace',$input);
-            eq($status,200); eq($job['phase'],$end==='blind'?'transferred':'consulting');
-            if ($end!=='blind') eq($req($end,'workplace',$seat+['transfer_id'=>$id,'request_id'=>$uuid()])[1]['phase'],$end==='complete'?'transferred':'cancelled');
+        $caps=$req('capabilities','workplace',['abfrage'=>'telefonie'])[1];
+        eq($caps['phone_selection'],'directory');
+        eq($caps['desk_available'],false);
+        eq($caps['gdt_available'],true);
+        foreach (['desk','dial','transfer','cancel','complete','select-phone'] as $action) {
+            eq($req($action,'workplace',$seat+$phone)[0],503);
         }
-    } finally {cleanControl($dir);}
-});
-
-test('Praxisqueue meldet Klingeln und verbundene Gespräche mit Aktentreffern pro Arbeitsplatz',function(){
-    [$dir,$c]=controlEnv();
-    $base=$dir.'/access'; $key=bin2hex(random_bytes(32));
-    $c['app_access']=['enabled'=>true,'token_file'=>$base,'allowed_networks'=>['127.0.0.1/32']];
-    $c['clients']['empfang-2']=['extension'=>'202','directory'=>'empfang-2','label'=>'Empfang 2'];
-    $c['fhir']['database']=$dir.'/patients.sqlite';
-    $c['call_statistics']['database_path']=$dir.'/statistics.sqlite';
-    try {
-        file_put_contents($base.'.workplace',$key); chmod($base.'.workplace',0600);
-        $directory=new Kienzlefon\PatientDirectory($c['fhir']);
-        $directory->replace([directoryPatient('a',41),directoryPatient('b',42)]);
-        $runtime=new Runtime($c);
-        $state=(new ReflectionProperty(Runtime::class,'state'))->getValue($runtime);
-        $api=new HttpApi($runtime);
-        $calls=static function(string $seat)use($api,$key){
-            $response=settled(React\Promise\resolve($api(new ServerRequest('POST','http://localhost:8766/api/v1/practice/desk',
-                ['Authorization'=>'Bearer '.$key,'Content-Type'=>'application/json'],json_encode(['client_id'=>$seat]),
-                '1.1',['REMOTE_ADDR'=>'127.0.0.1']))));
-            eq($response->getStatusCode(),200);
-            return json_decode((string)$response->getBody(),true)['calls'];
-        };
-        $caller=channel('caller','PJSIP/trunk-0001','caller');
-        $caller['ChannelStateDesc']='Up';
-        $queue=['Queue'=>'praxis','Channel'=>$caller['Channel'],'Position'=>1];
-        $state->beginSync(); $state->finishSync([$caller],[['Event'=>'QueueEntry']+$queue]);
-        eq($calls('empfang-1'),[]);
-        $state->event(['Event'=>'Newchannel']+channel('local','Local/202@queue-01;1','caller'));
-        $state->event(['Event'=>'Newstate']+channel('phone','PJSIP/201-0002','caller'));
-        eq($runtime->view()['calls'][0]['state'],'waiting');
-        $ring=$calls('empfang-1');
-        eq(count($ring),1); eq($ring[0]['state'],'ringing'); eq($ring[0]['can_transfer'],false);
-        eq($ring[0]['number'],'03055501111'); eq($calls('empfang-2'),[]);
-        settled($runtime->lookup($ring[0]['number']));
-        $ring=$calls('empfang-1')[0];
-        eq(array_column($ring['treffer'],'patientennummer'),[41,42]);
-        $state->event(['Event'=>'Newstate']+channel('second','PJSIP/202-0003','caller'));
-        eq($calls('empfang-2')[0]['state'],'ringing');
-        $state->event(['Event'=>'Hangup','Uniqueid'=>'second']);
-        $state->event(['Event'=>'QueueCallerLeave']+$queue);
-        foreach (['caller','phone'] as $leg) $state->event(['Event'=>'BridgeEnter','Uniqueid'=>$leg,'ChannelStateDesc'=>'Up','BridgeUniqueid'=>'bridge']);
-        $answered=$calls('empfang-1');
-        eq(count($answered),1); eq($answered[0]['id'],$ring['id']); eq($answered[0]['state'],'connected');
-        eq($answered[0]['treffer'],$ring['treffer']); eq($calls('empfang-2'),[]);
-        $state->event(['Event'=>'Hangup','Uniqueid'=>'phone']); eq($calls('empfang-1'),[]);
     } finally {cleanControl($dir);}
 });

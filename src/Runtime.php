@@ -12,6 +12,9 @@ final class Runtime
     private Telephony $state;
     private CallStatistics $statistics;
     private TelephonyControl $control;
+    private ?PhoneSelection $phones = null;
+    private ?UnifiedControl $link = null;
+    private ?\React\EventLoop\TimerInterface $directoryTimer = null;
     private ?float $stateAt=null;
     private ?Ami $ami = null;
     private ?Aps $aps = null;
@@ -28,11 +31,17 @@ final class Runtime
     public function __construct(public readonly array $config, public readonly bool $demo = false)
     {
         $this->state = new Telephony($config['telephony']);
-        $this->statistics = new CallStatistics($config['call_statistics'] ?? [], $demo);
         $this->control = new TelephonyControl($config, $demo);
+        $this->statistics = new CallStatistics($this->control->unified() ? [] : ($config['call_statistics'] ?? []), $demo);
         $this->gdt = new Gdt($config['gdt'], $config['clients']);
         if (!$demo) {
-            $this->ami = new Ami($config['ami']);
+            if ($this->control->unified()) {
+                $this->link = new UnifiedControl($config, function () {
+                    $this->phones?->resetDesks();
+                });
+                $this->phones = new PhoneSelection($this->link,$config['telephony_control']);
+                $this->control->bind($this->link);
+            } else $this->ami = new Ami($config['ami']);
             if (($config['patients']['provider'] ?? 'fhir') === 'aps') $this->aps = new Aps($config['aps'], $config['telephony']['country_code']);
             else {
                 $this->directory = new PatientDirectory($config['fhir'], $config['telephony']['country_code']);
@@ -44,22 +53,41 @@ final class Runtime
     public function start(): void
     {
         $this->control->start();
+        if ($this->link) {
+            $tick = function () {
+                $this->link->poll()->then(function () {
+                    if (!$this->control->connected()) $this->control->refresh();
+                });
+            };
+            $tick();
+            $this->directoryTimer = Loop::addPeriodicTimer(2, $tick);
+        }
         Loop::addPeriodicTimer(60, function () { if ($this->ami) $this->synchronize(); $this->collect(); });
         if (!$this->ami) return;
         $this->ami->on('connected', function () { $this->statistics->connected(); $this->synchronize(); });
-        $this->ami->on('heartbeat', function () { $this->statistics->checkpoint(); if ($this->state->ready()) $this->stateAt=microtime(true); });
+        $this->ami->on('heartbeat', function () { $this->statistics->checkpoint(); if (!$this->protectedTelephony() && $this->state->ready()) $this->stateAt=microtime(true); });
         $this->ami->on('disconnected', function () {
-            $this->statistics->disconnected(); $this->stateAt=null;
+            $this->statistics->disconnected();
+            if ($this->protectedTelephony()) return;
+            $this->stateAt=null;
             $this->syncing = false; $this->state->disconnect(); $this->jobs = [];
             $this->transfers->disconnect();
             foreach ($this->outgoing as &$call) if (!in_array($call['phase'], ['ended','failed'], true)) $call['phase'] = 'unknown';
             unset($call);
         });
-        $this->ami->on('event', function ($e) { $this->state->event($e); $this->onEvent($e); if ($this->state->ready()) $this->stateAt=microtime(true); });
+        $this->ami->on('event', function ($e) {
+            if ($this->protectedTelephony()) { $this->statistics->event($e); return; }
+            $this->state->event($e); $this->onEvent($e); if ($this->state->ready()) $this->stateAt=microtime(true);
+        });
         $this->ami->start();
-        Loop::addPeriodicTimer(1, fn() => $this->refreshLookups());
+        Loop::addPeriodicTimer(1, function () { if (!$this->protectedTelephony()) $this->refreshLookups(); });
     }
-    public function stop(): void { $this->control->stop(); $this->statistics->stop(); $this->fhir?->stop(); $this->ami?->stop(); }
+    public function stop(): void
+    {
+        if ($this->directoryTimer) Loop::cancelTimer($this->directoryTimer);
+        $this->link?->stop();
+        $this->control->stop(); $this->statistics->stop(); $this->fhir?->stop(); $this->ami?->stop();
+    }
     public function directoryStatus(): array { return $this->fhir?->status() ?? ['provider'=>$this->demo ? 'demo' : 'aps']; }
     public function importPatients(array $input): array
     {
@@ -68,9 +96,10 @@ final class Runtime
     }
     private function synchronize(): void
     {
-        if ($this->syncing || !$this->ami?->connected()) return;
+        if ($this->protectedTelephony() || $this->syncing || !$this->ami?->connected()) return;
         $this->syncing = true; $started = microtime(true); $this->state->beginSync();
         all([$this->ami->action('CoreShowChannels', [], 'CoreShowChannelsComplete'), $this->ami->action('QueueStatus', [], 'QueueStatusComplete')])->then(function ($snapshots) use ($started) {
+            if ($this->protectedTelephony()) { $this->syncing = false; return; }
             $this->state->finishSync($snapshots[0], $snapshots[1]); $this->stateAt=microtime(true); $this->syncing = false; $this->reconcileOutgoing($started); $this->transfers->event([]); $this->refreshLookups();
             $this->statistics->checkpoint();
         }, function () { $this->syncing = false; $this->ami?->disconnect(); });
@@ -152,6 +181,7 @@ final class Runtime
     }
     public function originate(array $input): PromiseInterface
     {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
         $clientId = $input['client_id'] ?? '';
         $client = $this->client($clientId);
         if (($input['extension'] ?? '') !== $client['extension']) throw new \InvalidArgumentException('Nebenstelle passt nicht zum Arbeitsplatz.');
@@ -265,8 +295,50 @@ final class Runtime
             $p->then(static fn() => null, static fn() => null);
         }, static fn() => null);
     }
+    /** Standalone AMI actions stay disabled after migration, including while Fon is offline. */
+    public function protectedTelephony(): bool
+    {
+        return !$this->demo && $this->config['telephony_control']['mode'] !== 'legacy';
+    }
+
+    public function phones(): ?PhoneSelection { return $this->phones; }
+
+    public function deskView(CallDesk $desk): PromiseInterface
+    {
+        return $desk->view()->then(function ($view) {
+            $internal = array_column($view['extensions'], null, 'id');
+            foreach ($view['calls'] as &$call) {
+                $number = $call['peer_number'];
+                $lookup = null;
+                if (Phone::external($number, $internal) !== '') {
+                    try {
+                        $this->lookup($number)->then(null, static fn()=>null);
+                        $key = Phone::key($number, $this->config['telephony']['country_code']);
+                        $lookup = $this->phoneLookups[$key] ?? null;
+                    } catch (\Throwable) { /* An unavailable directory never blocks the call. */ }
+                }
+                $result = $this->lookups[$lookup]['result'] ?? ['status'=>'not_found','patients'=>[],'name'=>''];
+                $call += ['lookup_id'=>$lookup,'name_status'=>$result['status'],'name'=>$result['name'],
+                    'patients'=>Patients::publicPatients($result['patients'])];
+            }
+            unset($call);
+            return $view;
+        });
+    }
+
+    /** The shared monitor has no personal selection and receives no call details. */
+    public function webView(): array
+    {
+        if (!$this->protectedTelephony()) return $this->view();
+        $available = $this->link?->available() ?? false;
+        return $this->overview(true) + ['call_control_version'=>2, 'available'=>$available,
+            'calls'=>[], 'transfers'=>[], 'outgoing'=>[], 'queues'=>[], 'stale'=>!$available,
+            'ami_connected'=>$this->ami?->connected() ?? false, 'patient_directory'=>$this->directoryStatus()];
+    }
+
     public function view(): array
     {
+        if ($this->protectedTelephony()) return $this->webView();
         $view = $this->demo ? $this->demoView() : $this->state->view();
         if (!$this->demo) foreach ($view['calls'] as &$call) {
             if ($call['number'] === '') continue;
@@ -305,16 +377,49 @@ final class Runtime
     }
     public function overview(bool $display = false): array
     {
-        $local=$this->demo?$this->demoView():$this->state->view();
-        $overview = $this->control->view($local['extensions'],$this->demo?microtime(true):$this->stateAt,$this->statistics->view());
+        $local=$this->protectedTelephony() ? ['extensions'=>[]] : ($this->demo?$this->demoView():$this->state->view());
+        $managed = $this->link !== null;
+        [$rows, $at] = $managed ? $this->link->directory() : [$local['extensions'],$this->demo?microtime(true):$this->stateAt];
+        $statistics = $this->statistics->view();
+        if ($this->link !== null) {
+            $statistics['today']['reason_code'] = 'storage_unavailable';
+            $statistics = $this->link->statistics() ?? $statistics;
+        }
+        $overview = $this->control->view($rows,$at,$statistics,$managed);
+        if ($this->link !== null) {
+            $overview['capabilities']['call_statistics'] = $this->link->permits('statistics');
+            if (!$this->link->permits('routing')) {
+                $overview['capabilities']['routing_control'] = false;
+                foreach ($overview['extensions'] as &$row) $row['routing'] = TelephonyControl::unknownRouting();
+                unset($row);
+            }
+        }
         if ($display) $overview['ai_enabled'] = $this->control->aiEnabled();
         return $overview;
     }
-    public function routingWorkplaces(): PromiseInterface { return $this->control->workplaces(); }
+    public function routingWorkplaces(): PromiseInterface
+    {
+        return $this->control->workplaces()->then(function ($scope) {
+            if ($this->link !== null) {
+                $allowed = $this->link->routingClients();
+                $scope['client_ids'] = $scope['mode'] === 'all' ? $allowed : array_values(array_intersect($scope['client_ids'],$allowed));
+                $scope['mode'] = 'selected';
+            }
+            return $scope;
+        });
+    }
     public function routingSubmit(array $input,?array $clients=null,?string $pairedPbx=null): PromiseInterface { return $this->control->submit($input,$clients,$pairedPbx); }
     public function routingGet(string $id,?array $clients=null,?string $pairedPbx=null): array { return $this->control->get($id,$clients,$pairedPbx); }
-    public function transfer(array $input): PromiseInterface { return $this->transfers->start($input); }
-    public function transferControl(string $id, string $action, array $input): PromiseInterface { return $this->transfers->control($id,$action,$input); }
+    public function transfer(array $input): PromiseInterface
+    {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
+        return $this->transfers->start($input);
+    }
+    public function transferControl(string $id, string $action, array $input): PromiseInterface
+    {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
+        return $this->transfers->control($id,$action,$input);
+    }
     private static function outgoingFinished(array $call): bool { return in_array($call['phase'], ['ended','failed','demo'], true); }
     private function outgoingHasChannels(array $call): bool
     {
@@ -342,6 +447,7 @@ final class Runtime
     }
     public function dismissCall(string $id, array $input): array
     {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
         $id = self::requestId($id); $clientId = $input['client_id'] ?? ''; $this->client($clientId);
         if (!isset($this->outgoing[$id])) return ['removed'=>[$id]];
         if ($this->outgoing[$id]['client_id'] !== $clientId) throw new \InvalidArgumentException('Auftrag gehört zu einem anderen Arbeitsplatz.');
@@ -351,6 +457,7 @@ final class Runtime
     }
     public function cleanupCalls(array $input): array
     {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
         $clientId = $input['client_id'] ?? ''; $this->client($clientId); $removed = [];
         foreach ($this->outgoing as $id => &$call) {
             if ($call['client_id'] !== $clientId || ($call['_hidden'] ?? false) || !$this->outgoingCleanable($call)) continue;
@@ -361,6 +468,7 @@ final class Runtime
     }
     public function retryCall(string $id, array $input): PromiseInterface
     {
+        if ($this->protectedTelephony()) throw new ControlError('not_supported');
         $id = self::requestId($id); $request = self::requestId($input['request_id'] ?? '');
         $clientId = $input['client_id'] ?? ''; $this->client($clientId);
         $call = $this->outgoing[$id] ?? null;

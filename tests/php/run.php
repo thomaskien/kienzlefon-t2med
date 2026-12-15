@@ -91,5 +91,7 @@ require __DIR__ . '/outgoing.php';
 require __DIR__ . '/fhir.php';
 require __DIR__ . '/call_statistics.php';
 require __DIR__ . '/telephony_control.php';
+require __DIR__ . '/calls_v2.php';
+require __DIR__ . '/unified.php';
 \React\EventLoop\Loop::stop();
 echo "$passed bestanden, $failed fehlgeschlagen\n";exit($failed ? 1 : 0);

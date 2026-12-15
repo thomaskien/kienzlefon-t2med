@@ -33,7 +33,7 @@ final class HttpApi
             $method = $request->getMethod(); $path = $request->getUri()->getPath();
             if (str_starts_with($path, '/api/v1/practice/')) {
                 $result = PracticeApp::handle($this->runtime, $request);
-                return \React\Promise\resolve($result)->then(self::json(...), self::practiceFailure(...));
+                return \React\Promise\resolve($result)->then(self::json(...), self::controlFailure(...));
             }
             $allowedClients=null;
             if ($service) {
@@ -46,14 +46,21 @@ final class HttpApi
                 if (!$controlPath) throw new ControlError('client_forbidden');
                 $allowedClients=$app['allowed_clients'];
             }
-            if ($controlPath) return $this->control($request,$allowedClients,$service);
-
+            if ($controlPath) {
+                return $this->control($request,$allowedClients,$service);
+            }
             if ($method === 'GET' && $path === '/api/v1/bootstrap') {
                 $clients = [];
-                foreach ($this->runtime->config['clients'] as $id => $client) $clients[] = ['id'=>(string)$id,'label'=>$client['label'],'extension'=>$client['extension']];
-                return self::json(['token'=>$this->token,'clients'=>$clients,'demo'=>$this->runtime->demo,'version'=>Version::CURRENT,'author'=>Version::AUTHOR]);
+                foreach ($this->runtime->config['clients'] as $id => $client) {
+                    if ($this->runtime->protectedTelephony()) continue;
+                    $clients[] = ['id'=>(string)$id,'label'=>$client['label'],'extension'=>$client['extension']];
+                }
+                return self::json(['token'=>$this->token,'clients'=>$clients,'demo'=>$this->runtime->demo,'version'=>Version::CURRENT,'author'=>Version::AUTHOR]
+                    + ($this->runtime->protectedTelephony() ? ['call_control_version'=>2] : []));
             }
-            if ($method === 'GET' && $path === '/api/v1/telephony') return self::json($this->runtime->view());
+            if ($method === 'GET' && $path === '/api/v1/telephony') {
+                return self::json($this->runtime->webView());
+            }
             if ($method === 'GET' && $path === '/api/v1/fhir/status') return self::json($this->runtime->directoryStatus());
             if ($method === 'GET' && $path === '/healthz') return self::json(['status'=>'ok','demo'=>$this->runtime->demo,'version'=>Version::CURRENT]);
             if ($method === 'POST') {
@@ -63,6 +70,7 @@ final class HttpApi
                 if (strlen($body) > ($path === '/api/v1/fhir/import' ? 16384 : 8192)) return self::json(['error'=>'Anfrage zu groß.'], 413);
                 $input = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
                 if (!is_array($input) || array_is_list($input)) throw new \InvalidArgumentException('JSON-Objekt erforderlich.');
+                if ($this->runtime->protectedTelephony() && preg_match('~^/api/v1/(calls|transfers|patient-open)(/|$)~', $path)) throw new ControlError('client_forbidden');
                 if ($path === '/api/v1/fhir/import') return self::json($this->runtime->importPatients($input), 202);
                 if ($path === '/api/v1/patients/search') {
                     if (!is_string($input['query'] ?? null)) throw new \InvalidArgumentException('Suchtext fehlt.');
@@ -90,7 +98,7 @@ final class HttpApi
             [$file,$type] = $assets[$path];
             return new Response(200, self::headers() + ['Content-Type'=>$type], $method === 'HEAD' ? '' : file_get_contents(dirname(__DIR__) . '/public/' . $file));
         } catch (\Throwable $e) {
-            if ($controlPath || $service) return self::controlFailure($e);
+            if ($controlPath || $service || str_starts_with($path, '/api/v1/practice/')) return self::controlFailure($e);
             if ($e instanceof ControlError) return self::json(['error'=>$e->getMessage()],$e->getCode());
             return self::failure($e);
         }
@@ -109,7 +117,19 @@ final class HttpApi
                 if ($method !== 'GET') throw new ControlError('method_not_allowed');
                 return $this->runtime->routingWorkplaces()->then(self::json(...), self::controlFailure(...));
             }
-            $paired = $service && ($this->runtime->config['telephony_control']['routing_token_file'] ?? '') !== '';
+            if (!$service && $this->runtime->protectedTelephony()) throw new ControlError('client_forbidden');
+            return $this->controlBound($request,$clients,$service);
+        } catch (\Throwable $e) { return self::controlFailure($e); }
+    }
+
+    private function controlBound(ServerRequestInterface $request, ?array $clients, bool $service): Response|PromiseInterface
+    {
+        $business = false;
+        try {
+            $path = $request->getUri()->getPath();
+            $method = $request->getMethod();
+            $unified = ($this->runtime->config['telephony_control']['mode'] ?? '') === 'unified';
+            $paired = $service && ($unified || ($this->runtime->config['telephony_control']['routing_token_file'] ?? '') !== '');
             if ($service && !$paired) {
                 $clients = array_values(array_filter($clients, fn($id) => isset($this->runtime->config['clients'][$id])));
             }
@@ -174,13 +194,9 @@ final class HttpApi
         }
         return false;
     }
-    private static function practiceFailure(\Throwable $e): Response
-    {
-        if ($e instanceof ControlError) return self::controlFailure($e);
-        return self::failure($e);
-    }
     private static function failure(\Throwable $e): Response
     {
+        if ($e instanceof ControlError) return self::controlFailure($e);
         $validation = $e instanceof \InvalidArgumentException || $e instanceof \JsonException || $e instanceof \TypeError;
         $message = $e instanceof \TypeError ? 'Ungültige Eingabedaten.' : ($e instanceof \JsonException ? 'Ungültiges JSON.' : $e->getMessage());
         return self::json(['error'=>$message], $validation ? 400 : 503);

@@ -3,34 +3,24 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"kienzlefon/fhir-importer/internal/connect"
 )
-
-var embeddedAPIKey string
-
-// testDialContext is nil in production. It lets the test suite exercise complete
-// TLS httptest servers on hosts where opening even a loopback socket is forbidden.
-var testDialContext func(context.Context, string, string) (net.Conn, error)
 
 const (
 	maxInputBytes = 1 << 20
-	maxPageBytes  = 32 << 20
 	maxTotalBytes = 128 << 20
 	defaultPages  = 1000
 	defaultPeople = 1000000
@@ -67,33 +57,26 @@ type protocolLine struct {
 	Patients     []patient `json:"patients,omitempty"`
 }
 
-type importError string
-
-func (e importError) Error() string { return string(e) }
-
-func fail(code string) error { return importError(code) }
+type pageReader func(context.Context, connect.Request) ([]byte, error)
 
 func main() {
-	if err := run(os.Stdin, os.Stdout); err != nil {
+	if err := run(os.Stdin, os.Stdout, readWithConnect); err != nil {
 		os.Exit(1)
 	}
 }
 
-func run(in io.Reader, out io.Writer) error {
+func run(in io.Reader, out io.Writer, readPage pageReader) error {
 	enc := json.NewEncoder(out)
 	writeError := func(code string) error {
 		_ = enc.Encode(struct {
 			Type string `json:"type"`
 			Code string `json:"code"`
 		}{Type: "error", Code: code})
-		return fail(code)
+		return connect.Failure(code)
 	}
 
 	cfg, err := decodeInput(in)
 	if err != nil {
-		return writeError("config")
-	}
-	if embeddedAPIKey == "" {
 		return writeError("config")
 	}
 
@@ -101,17 +84,13 @@ func run(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return writeError("config")
 	}
-	client, err := makeClient(cfg)
-	if err != nil {
-		return writeError("config")
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
-	patients, pages, total, err := importPatients(ctx, client, base, cfg, enc)
+	patients, pages, total, err := importPatients(ctx, readPage, base, cfg, enc)
 	if err != nil {
 		code := "invalid_data"
-		var typed importError
+		var typed connect.Failure
 		if errors.As(err, &typed) {
 			code = typed.Error()
 		}
@@ -166,21 +145,7 @@ func validateConfig(cfg *input) (*url.URL, error) {
 	if !safeOpaque(cfg.Token, 16384, false) || !safeOpaque(cfg.ContextID, 512, false) || !safeOpaque(cfg.CAFile, 4096, true) || len(cfg.BaseURL) > 8192 {
 		return nil, errors.New("invalid credentials")
 	}
-	u, err := url.Parse(cfg.BaseURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("invalid base URL")
-	}
-	if u.Port() != "" {
-		if _, err := strconv.ParseUint(u.Port(), 10, 16); err != nil {
-			return nil, errors.New("invalid port")
-		}
-	}
-	if invalidPath(u) {
-		return nil, errors.New("invalid base path")
-	}
-	u.Path = strings.TrimSuffix(u.Path, "/")
-	u.RawPath = ""
-	return u, nil
+	return connect.BaseURL(cfg.BaseURL)
 }
 
 func safeOpaque(s string, max int, allowEmpty bool) bool {
@@ -195,47 +160,7 @@ func safeOpaque(s string, max int, allowEmpty bool) bool {
 	return true
 }
 
-func makeClient(cfg input) (*http.Client, error) {
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: !*cfg.TLSVerify} // #nosec G402 -- explicit opt-out is part of the request schema.
-	if cfg.CAFile != "" {
-		if !*cfg.TLSVerify {
-			return nil, errors.New("CA with disabled verification")
-		}
-		pem, err := os.ReadFile(cfg.CAFile)
-		if err != nil {
-			return nil, err
-		}
-		roots, err := x509.SystemCertPool()
-		if err != nil || roots == nil {
-			roots = x509.NewCertPool()
-		}
-		if !roots.AppendCertsFromPEM(pem) {
-			return nil, errors.New("invalid CA")
-		}
-		tlsConfig.RootCAs = roots
-	}
-	dialContext := (&net.Dialer{Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	if testDialContext != nil {
-		dialContext = testDialContext
-	}
-	transport := &http.Transport{
-		Proxy:                 nil,
-		TLSClientConfig:       tlsConfig,
-		DialContext:           dialContext,
-		TLSHandshakeTimeout:   time.Duration(cfg.TimeoutSeconds) * time.Second,
-		ResponseHeaderTimeout: time.Duration(cfg.TimeoutSeconds) * time.Second,
-		ForceAttemptHTTP2:     true,
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   time.Duration(cfg.TimeoutSeconds) * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
-}
-
-func importPatients(ctx context.Context, client *http.Client, base *url.URL, cfg input, enc *json.Encoder) ([]patient, int, int, error) {
+func importPatients(ctx context.Context, readPage pageReader, base *url.URL, cfg input, enc *json.Encoder) ([]patient, int, int, error) {
 	patientPath := strings.TrimSuffix(base.Path, "/") + "/Patient"
 	first := *base
 	first.Path = patientPath
@@ -254,45 +179,48 @@ func importPatients(ctx context.Context, client *http.Client, base *url.URL, cfg
 		canonicalURL.RawQuery = current.Query().Encode()
 		canonical := canonicalURL.String()
 		if _, ok := visited[canonical]; ok {
-			return nil, pages, knownTotal, fail("invalid_data")
+			return nil, pages, knownTotal, connect.Failure("invalid_data")
 		}
 		if pages >= cfg.MaxPages {
-			return nil, pages, knownTotal, fail("limit")
+			return nil, pages, knownTotal, connect.Failure("limit")
 		}
 		visited[canonical] = struct{}{}
 
-		body, err := getPage(ctx, client, current, cfg)
+		body, err := readPage(ctx, connect.Request{
+			BaseURL: cfg.BaseURL, PageURL: current.String(), Token: cfg.Token,
+			TLSVerify: cfg.TLSVerify, CAFile: cfg.CAFile, TimeoutSeconds: cfg.TimeoutSeconds,
+		})
 		if err != nil {
 			return nil, pages, knownTotal, err
 		}
 		totalBytes += int64(len(body))
 		if totalBytes > maxTotalBytes {
-			return nil, pages, knownTotal, fail("limit")
+			return nil, pages, knownTotal, connect.Failure("limit")
 		}
 		parsed, err := parseBundle(body)
 		if err != nil {
-			return nil, pages, knownTotal, fail("invalid_data")
+			return nil, pages, knownTotal, connect.Failure("invalid_data")
 		}
 		if parsed.total != nil {
 			if knownTotal >= 0 && knownTotal != *parsed.total {
-				return nil, pages, knownTotal, fail("invalid_data")
+				return nil, pages, knownTotal, connect.Failure("invalid_data")
 			}
 			knownTotal = *parsed.total
 			if knownTotal > cfg.MaxPatients {
-				return nil, pages, knownTotal, fail("limit")
+				return nil, pages, knownTotal, connect.Failure("limit")
 			}
 		}
 		for _, p := range parsed.patients {
 			if len(people) >= cfg.MaxPatients {
-				return nil, pages, knownTotal, fail("limit")
+				return nil, pages, knownTotal, connect.Failure("limit")
 			}
 			if _, exists := ids[p.ID]; exists {
-				return nil, pages, knownTotal, fail("invalid_data")
+				return nil, pages, knownTotal, connect.Failure("invalid_data")
 			}
 			ids[p.ID] = struct{}{}
 			if p.PatientNumber != nil {
 				if other, exists := numbers[*p.PatientNumber]; exists && other != p.ID {
-					return nil, pages, knownTotal, fail("invalid_data")
+					return nil, pages, knownTotal, connect.Failure("invalid_data")
 				}
 				numbers[*p.PatientNumber] = p.ID
 			}
@@ -311,52 +239,16 @@ func importPatients(ctx context.Context, client *http.Client, base *url.URL, cfg
 			current = nil
 			continue
 		}
-		next, err := resolveNext(current, parsed.next, base, patientPath)
+		next, err := connect.ResolvePage(current, parsed.next, base)
 		if err != nil {
-			return nil, pages, knownTotal, fail("invalid_data")
+			return nil, pages, knownTotal, connect.Failure("invalid_data")
 		}
 		current = next
 	}
 	if knownTotal < 0 || len(people) != knownTotal {
-		return nil, pages, knownTotal, fail("invalid_data")
+		return nil, pages, knownTotal, connect.Failure("invalid_data")
 	}
 	return people, pages, knownTotal, nil
-}
-
-func getPage(ctx context.Context, client *http.Client, u *url.URL, cfg input) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, fail("invalid_data")
-	}
-	req.Header.Set("X-API-Key", embeddedAPIKey)
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	req.Header.Set("Accept", "application/fhir+json")
-	req.Header.Set("X-TreatWarningAsError", "true")
-	req.Header.Set("X-FHIR-Profile", "https://fhir.t2med.de/StructureDefinition/FhirApiPatient|1.0.0")
-	req.Header.Set("User-Agent", "kienzlefon-t2med")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fail("network")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fail("auth")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if resp.StatusCode >= 500 {
-			return nil, fail("network")
-		}
-		return nil, fail("invalid_data")
-	}
-	lr := &io.LimitedReader{R: resp.Body, N: maxPageBytes + 1}
-	body, err := io.ReadAll(lr)
-	if err != nil {
-		return nil, fail("network")
-	}
-	if len(body) > maxPageBytes {
-		return nil, fail("limit")
-	}
-	return body, nil
 }
 
 type parsedBundle struct {
@@ -750,88 +642,6 @@ func cleanFHIRString(value string) (string, error) {
 		return "", errors.New("string too long")
 	}
 	return value, nil
-}
-
-func resolveNext(current *url.URL, reference string, base *url.URL, patientPath string) (*url.URL, error) {
-	rel, err := url.Parse(reference)
-	if err != nil || rel.User != nil || rel.Fragment != "" {
-		return nil, errors.New("invalid next URL")
-	}
-	next := current.ResolveReference(rel)
-	if next.Scheme != "https" || !strings.EqualFold(next.Hostname(), base.Hostname()) || effectivePort(next) != effectivePort(base) || next.User != nil || next.Fragment != "" {
-		return nil, errors.New("foreign next URL")
-	}
-	query, err := url.ParseQuery(next.RawQuery)
-	if err != nil || invalidPath(next) || hasCredentialQuery(query) {
-		return nil, errors.New("unsafe next URL")
-	}
-	basePath := strings.TrimSuffix(base.Path, "/")
-	allowed := next.Path == patientPath
-	if next.Path == basePath || next.Path == basePath+"/" {
-		allowed = hasGetPages(query)
-	}
-	if !allowed {
-		return nil, errors.New("unexpected next path")
-	}
-	return next, nil
-}
-
-func effectivePort(u *url.URL) string {
-	if u.Port() != "" {
-		return u.Port()
-	}
-	return "443"
-}
-
-func invalidPath(u *url.URL) bool {
-	if strings.Contains(u.EscapedPath(), "\\") || strings.Contains(u.Path, "\\") {
-		return true
-	}
-	decoded := u.EscapedPath()
-	for i := 0; i < 16; i++ {
-		value, err := url.PathUnescape(decoded)
-		if err != nil {
-			return true
-		}
-		if value == decoded {
-			break
-		}
-		decoded = value
-		if i == 15 {
-			return true
-		}
-	}
-	if strings.Contains(decoded, "\\") || strings.Contains(decoded, "//") {
-		return true
-	}
-	if decoded == "" {
-		return false
-	}
-	for _, segment := range strings.Split(decoded, "/") {
-		if segment == "." || segment == ".." {
-			return true
-		}
-	}
-	return strings.TrimSuffix(path.Clean(decoded), "/") != strings.TrimSuffix(decoded, "/")
-}
-
-func hasCredentialQuery(values url.Values) bool {
-	for key := range values {
-		key = strings.ToLower(strings.ReplaceAll(key, "-", "_"))
-		if strings.Contains(key, "token") || strings.Contains(key, "key") || strings.Contains(key, "authorization") || strings.Contains(key, "bearer") || strings.Contains(key, "secret") || strings.Contains(key, "password") {
-			return true
-		}
-	}
-	return false
-}
-
-func hasGetPages(values url.Values) bool {
-	for key := range values {
-		if strings.HasPrefix(strings.ToLower(key), "_getpages") {
-			return true
-		}
-	}
-	return false
 }
 
 func decodeSingle(data []byte, target any) error {

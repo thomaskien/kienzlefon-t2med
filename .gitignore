@@ -34,3 +34,9 @@ node_modules/
 /bin/aps-seed-anleitung.md
 /tests/integration/test_aps_seed.py
 /output/APS-*
+
+# Local release archives and private Connect build inputs.
+/output/
+/[Kk]ienzle[Ff]on/
+*[Aa][Pp][Ii][-_][Kk][Ee][Yy]*.txt
+key_generated.go

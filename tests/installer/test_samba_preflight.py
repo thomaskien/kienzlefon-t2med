@@ -20,7 +20,7 @@ class SambaPreflightTests(unittest.TestCase):
     def run_preflight(self, report, expected_error=None, full_status=0):
         source = (ROOT / 'installer/install.sh').read_text()
         start = source.index('SAMBA_FRESH=0')
-        block = source[start:source.index('\nMUTATING=1', start)].replace('/usr/bin/php ', 'php ')
+        block = source[start:source.index('\nSWITCH_SOURCE=$(transaction confirm', start)].replace('/usr/bin/php ', 'php ')
         with tempfile.TemporaryDirectory(prefix='t2med-samba-', dir='/tmp') as temp:
             work = Path(temp)
             main = work / 'smb.conf'

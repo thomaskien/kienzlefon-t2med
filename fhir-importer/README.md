@@ -1,6 +1,6 @@
 # T2med FHIR importer
 
-Die eigenständige Go-Binary liest genau ein JSON-Objekt von stdin und schreibt ausschließlich NDJSON nach stdout. Sie fragt den vollständigen `Patient`-Bestand eines zuvor serverseitig freigegebenen T2med-FHIR-Endpunkts ab. Sie schreibt nie auf den FHIR-Server.
+Der serverseitige Importer liest genau ein JSON-Objekt von stdin und schreibt ausschließlich NDJSON nach stdout. Er fordert jede Seite über `kienzlefon-connect` an. Connect führt den HTTPS-Lesezugriff aus und gibt den Antwortinhalt über stdout zurück. Der Importer verarbeitet die FHIR-Bundles.
 
 ## Eingabe
 
@@ -14,13 +14,18 @@ Fortschrittszeilen haben den Typ `progress`. Darauf folgt genau eine `complete`-
 
 ## Build
 
-Der API-Key wird nur über stdin an das Build-Skript übergeben. Das Skript legt Quellkopie und generierte Schlüsseldatei in einem geschützten temporären Verzeichnis ab und entfernt sie anschließend.
+Im Repository-Wurzelverzeichnis für jede Linux-Zielarchitektur den Importer und den zugehörigen Connector bauen. Der Build benötigt Go und Python 3.9 oder neuer. Die lokale Schlüsseldatei enthält eine einzelne Zeile. Der private Quellteil für Connect und dessen Go-Buildcache liegen während des Builds in einem temporären Verzeichnis mit Zugriff nur für den bauenden Benutzer.
 
 ```sh
-printf '%s' "$API_KEY_FROM_SECURE_SOURCE" | OUTPUT=./fhir-importer GOOS=linux GOARCH=amd64 ./build.sh
+for arch in amd64 arm64; do
+    sh fhir-importer/build.sh "libexec/fhir-importer-linux-$arch" linux "$arch" \
+        "libexec/kienzlefon-connect-linux-$arch" < /privater/pfad/API-Key_KIENZLEfon.txt || exit 1
+done
+(cd libexec && shasum -a 256 fhir-importer-linux-* > SHA256SUMS &&
+    shasum -a 256 kienzlefon-connect-linux-* > SHA256SUMS.connect)
 ```
 
-`OUTPUT`, `GOOS` und `GOARCH` steuern Ausgabe und Zielplattform; der Key darf weder als Argument noch als Umgebungsvariable übergeben werden. Der Build benötigt keine externen Go-Module und setzt `CGO_ENABLED=0`, `-trimpath` sowie `-s -w`.
+Der vierte Parameter gibt die Connect-Ausgabedatei an. Ohne diesen Parameter entsteht `kienzlefon-connect` neben dem Importer. Der Installer legt die beiden Programme unter diesen Namen nebeneinander ab.
 
 ## Entwicklung
 

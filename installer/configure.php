@@ -254,7 +254,6 @@ function buildConfig(array $answers, ?array $existing = null): array
     }
     $config['call_statistics'] = array_replace($defaults['call_statistics'], $existing['call_statistics'] ?? []);
     foreach (['telephony_control','app_access'] as $section) $config[$section]=array_replace($defaults[$section],$existing[$section]??[]);
-
     return validateConfig($config);
 }
 
@@ -263,7 +262,7 @@ function validateConfig(array $config): array
 {
     $defaults=Config::read(dirname(__DIR__) . '/config.example.json');
     foreach (['call_statistics','telephony_control','app_access'] as $section) $config[$section] ??= $defaults[$section];
-    $config['telephony_control'] += array_intersect_key($defaults['telephony_control'], array_flip(['routing_token_file','legacy_routing']));
+    $config['telephony_control'] += array_intersect_key($defaults['telephony_control'], array_flip(['routing_token_file','legacy_routing','mode','installation_id','tls_fingerprint','source_ip']));
     $config['app_access'] += ['workplace_mode' => 'fon'];
     $schema = [
         'http' => ['listen', 'public_url', 'allowed_hosts', 'allowed_networks'],
@@ -274,7 +273,7 @@ function validateConfig(array $config): array
         'patients' => ['provider'],
         'fhir' => ['base_url','binary','database','tls_verify','ca_file','timeout_seconds','max_pages','max_patients','local_area_code','cache_seconds'],
         'call_statistics' => ['enabled','database_path','timezone','pbx_id'],
-        'telephony_control' => ['enabled','base_url','token_file','routing_token_file','legacy_routing','pbx_id','request_database'],
+        'telephony_control' => ['enabled','base_url','token_file','routing_token_file','legacy_routing','pbx_id','request_database','mode','installation_id','tls_fingerprint','source_ip'],
         'app_access' => ['enabled','token_file','allowed_clients','workplace_mode','allowed_networks'],
     ];
     $expectedTop = array_merge(array_keys($schema), ['clients']);
@@ -338,7 +337,7 @@ function prompt(string $label, string $default = '', bool $secret = false): stri
     try { $line = fgets(STDIN); }
     finally { if ($secret) { exec('stty echo 2>/dev/null'); fwrite(STDERR, PHP_EOL); } }
     if ($line === false) {
-        throw new ConfigurationError('Eingabe wurde abgebrochen.');
+        throw new ConfigurationError('Eingabe wurde abgebrochen.', 2);
     }
     $value = rtrim($line, "\r\n");
     return $value === '' && !$secret ? $default : $value;
@@ -368,7 +367,7 @@ function promptFhirBaseUrl(?string $existingUrl): string
 }
 
 /** Select workplaces by menu index. The phone number remains a string even for 001. */
-function selectWorkplaces(?array $existing, array $exportedNumbers): array
+function selectGdtTargets(?array $existing, array $exportedNumbers): array
 {
     $previous = $existing['clients'] ?? [];
     $previousNumbers = array_column($previous, 'extension');
@@ -376,11 +375,10 @@ function selectWorkplaces(?array $existing, array $exportedNumbers): array
     $numbers = array_unique(array_merge($previousNumbers, $existing['telephony']['inactive_extensions'] ?? [], $exportedNumbers));
     // An old workplace may use another phone number as its ID or GDT directory.
     $reserved = array_diff(array_merge(array_map('strval', array_keys($previous)), array_column($previous, 'directory')), $previousNumbers);
-    $allowAdd = $exportedNumbers === [];
-    $requireSelection = getenv('T2MED_REQUIRE_WORKPLACE') === '1' && empty($existing['telephony_control']['enabled']);
-    $fonInventory = getenv('T2MED_REQUIRE_WORKPLACE') === 'fon' && $existing === null;
-    fwrite(STDERR, "Arbeitsplätze auswählen. Die Nebenstellennummer ist zugleich der Bearbeiter in der Telepraxis-App.\n");
-    if ($fonInventory) fwrite(STDERR, "Enter ohne GDT-Auswahl übernimmt die Nebenstellenanzeige aus Fon. Die Rufgruppenfreigabe verwaltet Fon.\n");
+    $unified = getenv('T2MED_UNIFIED') === '1';
+    $allowAdd = $unified || $exportedNumbers === [];
+    $fonInventory = getenv('T2MED_FON_INVENTORY') === '1' && $existing === null;
+    fwrite(STDERR, "Optionale GDT-Ziele für T2med auswählen. Enter übernimmt die Auswahl. Die Telefonwahl in der App ist davon unabhängig.\n");
     while (true) {
         natsort($numbers);
         $numbers = array_values($numbers);
@@ -388,15 +386,10 @@ function selectWorkplaces(?array $existing, array $exportedNumbers): array
             fprintf(STDERR, "%3d) %s [%s]\n", $i + 1, $number, isset($active[$number]) ? 'aktiv' : 'inaktiv');
         }
         $addIndex = count($numbers) + 1;
-        if ($allowAdd) fprintf(STDERR, "%3d) Weitere Nebenstelle anlegen\n", $addIndex);
+        if ($allowAdd) fprintf(STDERR, "%3d) %s\n", $addIndex, $unified ? 'GDT-Ziel hinzufügen' : 'Weitere Nebenstelle anlegen');
         fwrite(STDERR, "  0) Auswahl übernehmen\n");
         $choice = trim(prompt('Menünummern zum Umschalten, z. B. 1 3 (0 oder Enter = übernehmen)'));
         if ($choice === '' || $choice === '0') {
-            $displayOnly = array_diff(array_keys($existing['telephony']['extensions'] ?? []), $numbers);
-            if ($requireSelection && !$active && !$displayOnly) {
-                fwrite(STDERR, "Für die Nebenstellenanzeige der Praxis-App bitte mindestens eine Nebenstelle aktivieren.\n");
-                continue;
-            }
             break;
         }
         if ($allowAdd && $choice === (string)$addIndex) {
@@ -444,14 +437,16 @@ function selectWorkplaces(?array $existing, array $exportedNumbers): array
     }
     foreach ($numbers as $number) {
         if (!isset($active[$number])) {
-            $inactive[] = $number;
+            if (!$unified || in_array($number, $previousNumbers, true) || in_array($number, $existing['telephony']['inactive_extensions'] ?? [], true)) {
+                $inactive[] = $number;
+            }
         } elseif (!isset($mapped[$number])) {
-            $clients[$number] = ['label' => $number, 'extension' => $number, 'directory' => $number];
+            $id = $number;
+            if (isset($clients[$id]) || in_array($id, array_column($clients, 'directory'), true)) {
+                throw new ConfigurationError('Arbeitsplatz-ID oder Verzeichnis bereits belegt.');
+            }
+            $clients[$id] = ['label' => $number, 'extension' => $number, 'directory' => $id];
         }
-    }
-    foreach ($clients as $id => $client) {
-        $query = http_build_query(['arbeitsplatz' => (string)$id, 'benutzer' => $client['extension']], '', '&', PHP_QUERY_RFC3986);
-        fwrite(STDERR, "Telepraxis-App für Nebenstelle {$client['extension']}: /telepraxis-app.php?{$query}\n");
     }
     return ['clients' => $clients, 'inactive_extensions' => $fonInventory && !$clients ? [] : $inactive];
 }
@@ -506,6 +501,10 @@ function prepareDirectoryHost(string $path, array $interfaces): void
 function interactiveAnswers(?array $existing, ?array $connection = null): array
 {
     $importedAmi = $connection['ami'] ?? null;
+    if (getenv('T2MED_UNIFIED') === '1') {
+        $importedAmi = Config::read(dirname(__DIR__).'/config.example.json')['ami'];
+        $importedAmi['secret'] = '';
+    }
     $aps = $existing['aps'] ?? [];
     $apsUrl = isset($aps['url']) ? parse_url((string)$aps['url']) : [];
     $ami = $existing['ami'] ?? [];
@@ -555,7 +554,7 @@ function interactiveAnswers(?array $existing, ?array $connection = null): array
     if ($importedAmi === null && !($existing !== null && yesNoPrompt('Vorhandenes AMI-Secret beibehalten', true))) {
         $answers['ami_secret'] = prompt('AMI-Secret', '', true);
     }
-    return $answers + selectWorkplaces($existing, $connection['extensions'] ?? []);
+    return $answers + selectGdtTargets($existing, $connection['extensions'] ?? []);
 }
 
 function writeToml(string $path, array $config): void
@@ -617,6 +616,15 @@ function stageServiceKey(string $path, string $managed, string $draft): string
     return $token;
 }
 
+function appAddress(array $config): array
+{
+    $listen = parse_url('http://' . $config['http']['listen']);
+    $host = match ($listen['host']) {
+        '0.0.0.0' => '127.0.0.1', '[::]' => '[::1]', default => $listen['host']
+    };
+    return [$host, $listen['port']];
+}
+
 function main(array $argv): int
 {
     try {
@@ -676,13 +684,21 @@ function main(array $argv): int
             writeTables($argv[2], $config, ['telephony_control']);
             return 0;
         }
+        if ($command === 'app-enabled' && count($argv) === 3) {
+            return Config::load($argv[2])['app_access']['enabled'] ? 0 : 1;
+        }
+        if ($command === 'app-target' && count($argv) === 3) {
+            $config = Config::load($argv[2]);
+            [$host, $port] = appAddress($config);
+            echo json_encode(['url' => 'http://' . $host . ':' . $port,
+                'pbx' => $config['telephony_control']['pbx_id'],
+                'v2' => $config['telephony_control']['mode'] === 'unified'], JSON_THROW_ON_ERROR);
+            return 0;
+        }
         if ($command === 'prepare-app' && count($argv) >= 5) {
             $config = Config::load($argv[2]);
             $access = $config['app_access'];
-            $listen = parse_url('http://' . $config['http']['listen']);
-            $host = match ($listen['host']) {
-                '0.0.0.0' => '127.0.0.1', '[::]' => '[::1]', default => $listen['host']
-            };
+            [$host, $port] = appAddress($config);
             $addresses = $argv[4] === '' ? [] : [$argv[4]];
             $localIp = trim($host, '[]');
             if (($argv[5] ?? 'yes') === 'yes' && filter_var($localIp, FILTER_VALIDATE_IP)
@@ -700,12 +716,14 @@ function main(array $argv): int
                 writeTables($argv[2], $config, ['app_access']);
             }
             $clients = [];
-            foreach ($access['allowed_clients'] as $id) {
-                if (!isset($config['clients'][$id])) continue; // Only GDT workplaces have legacy UI labels and extensions.
+            // Never project GDT targets into the App's routing policy on Control v2.
+            $localIds = $config['telephony_control']['mode'] === 'legacy' ? $access['allowed_clients'] : [];
+            foreach ($localIds as $id) {
+                if (!isset($config['clients'][$id])) continue;
                 $c = $config['clients'][$id];
                 $clients[] = ['id' => $id, 'label' => $c['label'], 'extension' => $c['extension']];
             }
-            $app = ['enabled' => true, 'middleware_url' => 'http://' . $host . ':' . $listen['port'],
+            $app = ['enabled' => true, 'middleware_url' => 'http://' . $host . ':' . $port,
                 'token_file' => '/etc/kienzlefon-app/t2med-token', 'clients' => $clients];
             $policy = empty($argv[6]) ? [] : json_decode(file_get_contents($argv[6]), true, 16, JSON_THROW_ON_ERROR);
             if (!is_array($policy)) throw new ConfigurationError('Ungültige App-Arbeitsplatzfreigabe.');
@@ -795,7 +813,7 @@ function main(array $argv): int
         return 2;
     } catch (\Throwable $e) {
         fwrite(STDERR, 'Konfigurationsfehler: ' . $e->getMessage() . "\n");
-        return 1;
+        return $e->getCode() === 2 ? 2 : 1;
     }
 }
 

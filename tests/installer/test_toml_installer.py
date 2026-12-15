@@ -16,7 +16,7 @@ FIXTURE = ROOT / 'tests/installer/fixtures/fon-connection.toml'
 
 
 class TomlInstallerTests(unittest.TestCase):
-    def run_config_plan(self, root, *, terminal=False, answers='', keep=False, connection=None, reconfigure=False, require_workplace=False):
+    def run_config_plan(self, root, *, terminal=False, answers='', keep=False, connection=None, reconfigure=False, fon_inventory=False):
         """Run the installer's real selection/prompt block against temp files."""
         source = INSTALLER.read_text()
         select = source[source.index('select_existing_config() {'):source.index('\nstart_middleware() {')]
@@ -29,7 +29,7 @@ class TomlInstallerTests(unittest.TestCase):
             subprocess.run(['python3', str(ROOT / 'installer/ami_connection.py'), str(connection), snapshot], check=True)
             self.assertEqual(os.stat(snapshot).st_mode & 0o777, 0o600)
         script = '\n'.join([
-            'set -eu', 'export T2MED_REQUIRE_WORKPLACE=' + ('fon' if require_workplace == 'fon' else str(int(require_workplace))), f'WORK_DIR={shlex_quote(str(work))}',
+            'set -eu', 'export T2MED_FON_INVENTORY=' + str(int(fon_inventory)), f'WORK_DIR={shlex_quote(str(work))}',
             f'CONFIG_FILE={shlex_quote(str(root / "config.toml"))}',
             f'LEGACY_CONFIG_FILE={shlex_quote(str(root / "config.json"))}',
             f'RECONFIGURE={int(reconfigure)}', f'KEEP_CONFIG={int(keep)}',
@@ -115,7 +115,7 @@ class TomlInstallerTests(unittest.TestCase):
             self.assertIn('1) 201 [aktiv]', result.stderr)
             self.assertIn('2) 202 [inaktiv]', result.stderr)
             self.assertIn('2) 202 [aktiv]', result.stderr)
-            self.assertIn('/telepraxis-app.php?arbeitsplatz=202&benutzer=202', result.stderr)
+            self.assertNotIn('/telepraxis-app.php?', result.stderr)
             self.assertNotIn('benutzer=201', result.stderr)
             self.assertNotIn('Name des Bearbeiters', result.stderr)
             self.assertEqual(config['app_access']['allowed_clients'], [])
@@ -124,19 +124,19 @@ class TomlInstallerTests(unittest.TestCase):
             for hidden in ('AMI-Host', 'AMI-Port', 'AMI-Benutzer', 'AMI-Secret', 'AMI CA-Datei', 'FHIR CA-Datei', 'Client-ID:', config['ami']['secret']):
                 self.assertNotIn(hidden, result.stdout + result.stderr)
 
-    def test_app_requires_selection_and_preserves_leading_zeroes(self):
+    def test_optional_gdt_targets_preserve_leading_zeroes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             connection = root/'handoff.toml'
             connection.write_text(FIXTURE.read_text().replace('["201", "299"]', '["202", "002"]')
                                   .replace('["201"]', '["202"]'))
             connection.chmod(0o600)
-            answers = ['', '', '', '2001:db8::42', '', '', '', '', '', '1 2', '']
-            result, target = self.run_config_plan(root, connection=connection, terminal=True, require_workplace=True,
+            answers = ['', '', '', '2001:db8::42', '', '', '', '', '1 2', '']
+            result, target = self.run_config_plan(root, connection=connection, terminal=True,
                                                   answers='\n'.join(answers) + '\n')
             config = tomllib.loads(target.read_text())
             self.assertEqual(config['fhir']['base_url'], 'https://[2001:db8::42]:16567/aps/fhir/api/r4')
-            self.assertIn('mindestens eine Nebenstelle aktivieren', result.stderr)
+            self.assertIn('Optionale GDT-Ziele', result.stderr)
             for number in ('002', '202'):
                 self.assertEqual(config['clients'][number], dict(extension=number, directory=number, label=number))
             self.assertNotIn('Name des Bearbeiters (', result.stderr)
@@ -149,12 +149,12 @@ class TomlInstallerTests(unittest.TestCase):
             shutil.copyfile(FIXTURE, connection)
             connection.chmod(0o600)
             answers = ['', '', '', '192.0.2.43', '', '', '', '', '0']
-            result, target = self.run_config_plan(root, connection=connection, terminal=True, require_workplace='fon',
+            result, target = self.run_config_plan(root, connection=connection, terminal=True, fon_inventory=True,
                                                   answers='\n'.join(answers) + '\n')
             config = tomllib.loads(target.read_text())
             self.assertFalse(config['clients'])
             self.assertFalse(config['telephony']['inactive_extensions'])
-            self.assertIn('Nebenstellenanzeige aus Fon', result.stderr)
+            self.assertIn('Optionale GDT-Ziele', result.stderr)
 
     def test_reconfigure_toggles_saved_selection_without_export(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -405,7 +405,7 @@ class TomlInstallerTests(unittest.TestCase):
         self.assertLess(composer, samba)
         self.assertNotIn('$SCRIPT_DIR/configure.php', source)
         self.assertIn('cp -p -- "$CONFIG_FILE" "$PLANNED_CONFIG"', source)
-        self.assertIn('Vorhandene Einstellungen ändern (z. B. Nebenstellen/Arbeitsplätze)? [j/N]', source)
+        self.assertIn('Vorhandene Einstellungen ändern (z. B. GDT-Ziele)? [j/N]', source)
 
 
 def shlex_quote(value):

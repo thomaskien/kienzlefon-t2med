@@ -11,7 +11,11 @@ final class ControlError extends \RuntimeException
     public static function statusFor(string $code): int
     {
         return match ($code) {
-            'invalid_request','unknown_extension','unknown_route','unknown_client' => 400,
+            'invalid_request','unknown_extension','unknown_route','unknown_client','invalid_target' => 400,
+            'extension_busy','call_conflict','invalid_cursor' => 409,
+            'selection_changed','phone_removed','gdt_unassigned','gdt_ambiguous' => 409,
+            'phone_forbidden' => 403,
+            'unknown_call' => 404,
             'unauthenticated' => 401,
             'forbidden_origin','forbidden_network','csrf_failed','client_forbidden','global_disabled','admin_locked','not_eligible' => 403,
             'request_not_found','not_found' => 404,
@@ -24,6 +28,15 @@ final class ControlError extends \RuntimeException
     public static function messageFor(string $code): string
     {
         return match ($code) {
+            'invalid_target' => 'Dieses Rufziel ist nicht freigegeben.',
+            'selection_changed' => 'Die Telefonwahl hat sich geändert. Bitte erneut auswählen.',
+            'phone_removed' => 'Dieses Telefon ist nicht mehr verfügbar. Bitte erneut auswählen.',
+            'phone_forbidden' => 'Die Telefonfunktion ist nicht freigegeben.',
+            'gdt_unassigned' => 'Für diesen Rechner ist kein GDT-Ziel eingerichtet.',
+            'gdt_ambiguous' => 'Die GDT-Nebenstelle ist mehreren Empfängern zugeordnet.',
+            'extension_busy' => 'Die Nebenstelle ist belegt.',
+            'call_conflict' => 'Gespräch inzwischen geändert. Bitte den aktuellen Stand laden.',
+            'unknown_call' => 'Gespräch nicht gefunden.',
             'revision_conflict' => 'Die Zuordnung oder Freigabe wurde geändert. Bitte den aktuellen Stand laden.',
             'pbx_restarted' => 'Die Telefonanlage wurde neu gestartet. Bitte den aktuellen Stand laden.',
             'request_id_conflict' => 'Diese Auftrags-ID wurde bereits für einen anderen Inhalt verwendet.',

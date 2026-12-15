@@ -4,18 +4,59 @@
 
 FHIR ist die Standardquelle. APS wird nur verwendet, wenn `patients.provider = "aps"` ausdrücklich gesetzt ist; es gibt keinen automatischen Rückfall.
 
+## Freie Telefonwahl mit Kienzlefon 3.2
+
+Für eine gemeinsame Neuinstallation Kienzlefon ab 3.2 mit T2med-Anbindung und eine [kompatible Praxis-App](TELEFONIE-3.2-APP.md) verwenden. Der App-Proxy 3.9.5 unterstützt die persönliche Telefonwahl. Bei getrennten Rechnern wird die Fon-Verbindung direkt geprüft. Eine lokale Fon-Installation ist dann entbehrlich.
+
+**Neue Verbindung**
+Im Fon-Webadmin die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Bind-IP, Quell-IP, Ziel und gegebenenfalls Zertifikat wie unten beschrieben prüfen. Eine neue Kopplung fordert immer den Verzeichnismodus an. Das GDT-Menü darf leer bleiben. Für das Schalten von Normal und ROT nur die dafür vorgesehenen Bedienerkennungen eingeben. Mit Enter bleibt eine neue Liste leer. Im Betrieb entscheidet Fon über die wirksamen Rechte. Neue Telefone ausschließlich in Fon anlegen.
+
+**Reihenfolge für bestehende Anlagen**
+
+Meldet Fon in `/control/v2/connection` noch gemischte `clients` mit Telefon- und Rufgruppenrechten, die freie Telefonwahl vor dem Middleware-Wechsel mit dem bisherigen Stand Fon 3.2 und T2med 1.8 aktivieren. Alternativ zuerst Fon auf den bereinigten Stand aktualisieren. Erst danach kann die bereinigte Middleware die Verbindung akzeptieren. Einträge für Rufgruppen enthalten ausschließlich `extension: ""` und `permissions: ["routing"]`. Ein Zugang mit `phone_access.mode = "legacy"` erlaubt nur die Vorbereitung der Umstellung. Die Middleware verwendet weder alte Telefonbindungen noch AMI als Ersatz.
+
+**Vorhandener Control-v2-Zugang**
+Ein Softwareupdate mit `--update` behält den bisherigen Zugang. In Fon bei der betreffenden Installation die App-Telefonie erlauben und speichern. Anschließend in der Middleware `--konfigurieren` und Menüpunkt **4** wählen. Die Middleware prüft zunächst den bisherigen Zugang. Nach erfolgreicher lokaler Installation prüft sie probeweise das neue Verzeichnis und einen eigenen Telefonstatus. Es werden keine Gespräche ausgelöst. Bei freier Anlage innerhalb von fünf Minuten bestätigen. Bei Ablehnung bleibt der Dienstzugang erhalten. Telefonaktionen bleiben gesperrt. Bei Antwortverlust liest der Installer den wirksamen Modus erneut. Falls der Status unklar bleibt, die Verbindung prüfen und den Menüpunkt erneut aufrufen. Ein automatischer Rückwechsel ist ausgeschlossen.
+
+Im aktiven Verzeichnismodus lässt Enter die Rufgruppenkennungen unverändert. Eine ausdrückliche Neuanforderung ersetzt die Liste. Rechteerweiterungen in Fon prüfen. GDT-Ziele dürfen weiter benannte Kennungen besitzen. Für die Zustellung zählt die am Rechner in T2med gewählte Nebenstelle. Bei fehlender oder mehrdeutiger Zuordnung bleibt nur der Aktenaufruf gesperrt.
+
+**Vorhandene Socket- oder AMI-Kopplung**
+Einen eigenen Control-v2-Zugang mit Einmalcode vorbereiten und die neue Betriebsart auswählen. Den Altzugang wie unten beschrieben erst nach erfolgreicher Übernahme gesondert in Fon stilllegen.
+
+## Control v2 einrichten und prüfen
+
+Für eine eigenständige Einrichtung mit Fon im Installer **7** wählen oder `sudo bash installer/install.sh --control-v2` aufrufen. Bei gemeinsamer Neuinstallation mit lokaler Praxis-App verwendet der Installer Control v2 auch bei entfernter Anlage. Die Praxis-App spricht ausschließlich mit der Middleware.
+
+**Verbindung einrichten**
+
+1. In Kienzlefon im Menü `--konfigurieren` unter **T2med Control v2** die private Bind-IP inklusive möglicher VPN-Adresse, den Port und die erlaubte Quell-IP der Middleware wählen. Wenn der bisherige HTTP-Dienst lokal Port 8767 belegt, für TLS eine andere Adresse oder einen freien Port wie 8768 verwenden. Im Fon-Webadmin **Übersicht → T2med · Control v2** öffnen. Erst nach dem Speichern der Netzwerkbindung erscheint **Neue Middleware verbinden**. Dort die Rechte wählen, App-Telefonie erlauben und **Einmalcode erzeugen** drücken. Der Code ist zehn Minuten gültig. Das ältere Fon-Archiv 3.2 sperrt die Ausgabe im passwortlosen Webadmin. Dafür ist der korrigierte Fon-Stand erforderlich.
+2. In der Middleware die lokale Bind-IP für den App-Dienst auf Port 8766 festlegen. Diese Adresse muss für die App erreichbar sein. Bei einem entfernten App-Server dessen Quell-IP über `--app-source-ip` freigeben. Die Adresse für die App und die Verbindung zur Anlage werden getrennt verwaltet.
+3. Das Ziel von Fon eingeben, etwa `https://10.10.0.5:8767`. Für die ausgehende Verbindung eine lokale Quell-IP wählen oder mit `auto` die Routenauswahl des Systems nutzen. Die am Fon-Server sichtbare Quell-IP muss freigegeben sein. Der SHA-256-Fingerabdruck aus dem Fon-Webadmin besteht aus 64 kleinen Hexzeichen. Bei TLS prüft die Middleware das vollständige Zertifikat vor dem ersten HTTP-Aufruf. HTTP ist ausschließlich auf Loopback zulässig.
+4. Den Einmalcode verdeckt eingeben. Die Middleware speichert ihr zufälliges Diensttoken vor dem Einlösen dauerhaft in `/etc/kienzlefon-t2med/fon.token` mit Modus 0600. Fon bekommt bei der Kopplung dessen Hash. Bei Antwortverlust die Einrichtung wiederholen. Die Middleware prüft den bestehenden Zugang zuerst. Schlüssel und Codes gehören weder in URLs noch in Befehlsargumente oder in die App.
+5. Die Anlagenkennung, Installationskennung, wirksamen Telefonrechte und eventuelle offene Rufgruppenfreigaben prüfen. Nach Freigabe bietet die App alle aktuellen Nebenstellen an. Jede Person wählt ihr Telefon selbst.
+
+**Prüfen und umstellen**
+
+Der Installer prüft Verzeichnis, bei erteiltem Leserecht und vorhandenen Telefonen den Status einer Nebenstelle, aktivierte Zähler, Rufgruppen, Statistik und die Belegung einschließlich Fax über denselben Dienst. Bei unklarer Belegung oder aktiven Kanälen wartet die Aktualisierung auf einen erneuten Aufruf. Ein bewusst pausierter Dienst bleibt pausiert. Alte Zugänge erst nach erfolgreicher Prüfung des laufenden Dienstes und einem Funktionstest im Fon-Webadmin stilllegen. Für die Stilllegung müssen alle erfolgreichen Proben innerhalb der letzten fünf Minuten mit gleicher Bindung, Revision und Anlagenlaufzeit vorliegen. Bei Bedarf die Prüfung erneut ausführen und im Fon-Webadmin **Zugänge aktualisieren** wählen.
+
+```sh
+sudo runuser -u kienzlefon-t2med -- php /opt/kienzlefon-t2med/bin/check-telephony-control.php --config=/etc/kienzlefon-t2med/config.toml
+```
+
+Der Modus `telephony_control.mode = "unified"` verwendet ausschließlich `/control/v2`. Der Installer deaktiviert einen vorhandenen alten Kopplungsdienst beim Update. Alte Schlüsseldateien bleiben unangetastet und vermitteln keinen Telefonzugriff. Ohne gültigen Zugang bleiben die Telefonaktionen gesperrt. Zum Ändern der Bindung, zum Abgleich eines neuen Zertifikats oder zur erneuten Freigabe nach Verlust des Dienstschlüssels in `--konfigurieren` erneut **4** wählen. Bestehende Statistikdateien bleiben erhalten. Fon liefert seinen aktuellen Berliner Tagesstand einschließlich möglicher Erfassungslücken. Ein angebrochener erster Tag ist als Teilzeitraum gekennzeichnet.
+
 ## Voraussetzungen
 
-Unterstützt werden Debian 12+, Ubuntu 24.04+ und Raspberry Pi OS Bookworm+ mit systemd und PHP 8.2+. Die mitgelieferten FHIR-Binaries benötigen ein 64-Bit-Linux für amd64 oder arm64. Der Installer ergänzt fehlende APT-/Composer-Pakete. PHP benötigt `json`, `openssl`, `mbstring` und für FHIR `pdo_sqlite`.
+Unterstützt werden Debian 12+, Ubuntu 24.04+ und Raspberry Pi OS Bookworm+ mit systemd, Python 3.11+ und PHP 8.2+. Die mitgelieferten FHIR-Binaries benötigen ein 64-Bit-Linux für amd64 oder arm64. Der Installer ergänzt fehlende APT-/Composer-Pakete. PHP benötigt `json`, `openssl`, `mbstring` und für FHIR `pdo_sqlite`.
 
 Vorab bereitlegen:
 
-- Asterisk-/AMI-Host, Port, Benutzer, Secret und TLS-Einstellung; üblicher AMI-Port ist `5038`.
+- Für Fon ab 3.2 die Angaben aus dem Fon-Webadmin bereithalten. Nur der Altbetrieb benötigt AMI-Host, Port, Benutzer, Secret und TLS-Einstellung.
 - Erreichbare Middleware-Adresse, freien HTTP-Port (Standard **8766**) und absoluten GDT-Root. Vorhandene abweichende Ports bleiben bei Updates erhalten.
 - Die Fon-Übergabe liefert die Nebenstellen zur Auswahl. Ohne Übergabe lassen sich Nebenstellen im Menü anlegen.
 - Die IP-Adresse des T2med-Servers für FHIR. Den kurzlebigen OAuth-Token liefert T2med bei jedem Abgleich.
 
-AMI und Dialplan werden nach dem [Asterisk-Vertrag](AMI_DIALPLAN.md) eingerichtet. Zugangsdaten nie in URLs, Beispieldateien oder Logs übernehmen.
+Im Altbetrieb werden AMI und Dialplan nach dem [Asterisk-Vertrag](AMI_DIALPLAN.md) eingerichtet. Zugangsdaten nie in URLs, Beispieldateien oder Logs übernehmen.
 
 ## Installieren
 
@@ -25,25 +66,67 @@ cd kienzlefon-t2med
 sudo bash installer/install.sh
 ```
 
-Eine Live-Installation auf macOS ist gesperrt; dort stehen nur `installer/install.sh --help` und `installer/install.sh --dry-run` zur Verfügung.
+Ohne Argumente öffnet sich das eigene Menü. Die eigenständige Einrichtung kann eine externe Anlage verwenden. Die Auswahl „Mit lokaler Praxis-App installieren“ verbindet die App über die Middleware mit Fon ab 3.2. Auf macOS lassen sich Hilfe, Status und Dry-Run aufrufen. Die eigentliche Systemprüfung und Installation benötigen den Linux-Zielserver.
+
+## Modulschnittstelle 1
+
+Ab Version 1.6.1 beschreibt [modul.json](../modul.json) das Modul `t2med`. Der Universalinstaller ab 1.13 startet den gleichen Einstieg wie der Einzelbetrieb. Alle Pfade werden vom Einstieg aus aufgelöst.
+
+| Argumente für `sudo bash installer/install.sh` | Wirkung |
+|---|---|
+| keine | Eigenständiges Menü für Einrichtung und Pflege |
+| `--status` | Ein JSON-Objekt auf stdout, keine Systemänderung. Ohne Installation ist `version` null und `funktionen` leer. |
+| `--pruefen` | Prüft Dateiliste, Manifest, vier Linux-Binaries, Plattform, Bestand und gegebenenfalls den Installationsplan. |
+| `--installieren --with-app-telephony` | Erstinstallation für die Praxis-App. Hält bei vorhandenem Bestand an. |
+| `--update` | Softwaretausch ohne Rollenargumente. Erhält Rollen, Samba, vorhandene Schlüssel und Dienstzustand. Erhält den jeweiligen Verbindungsmodus und die Bind-Adressen. |
+| `--konfigurieren` | Fachmenü der installierten Version für Einstellungen, App-Kopplung oder AMI-Übernahme. `--with-app-telephony` wählt die App-Anbindung direkt. |
+
+Bei gemeinsamer Neuinstallation mit lokaler Praxis-App und lokalem Fon prüft der Installer Fon ab 3.2. Die niedrigeren Versionsgrenzen im Manifest erhalten die Kompatibilität für Bestandsupdates und ältere Zähleranbindungen. Für die App-Telefonie prüft der Installer die Unterstützung der persönlichen Telefonwahl im lokalen App-Proxy.
+
+Der absolute Pfad in `KIENZLE_PLAN` wird nur gelesen. Die erste Prüfung lässt App und Fon aus früheren Schritten des Plans zu. Vor dem eigenen Schritt prüft der Installer den dann tatsächlich vorliegenden Bestand. Im neuen Modus prüft er über `/control/v2/occupancy` alle aktiven Kanäle. Im Altbetrieb fragt er lokal Asterisk auch bei pausierten Diensten nach aktiven Kanälen einschließlich Fax. Bei entfernter Altanlage prüft er über AMI die Kanäle oder über Control v2 die für den Dienst sichtbaren Gespräche. Ein Arbeitsplatzverlust oder Wechsel der App-Quelle erfordert eine Bestätigung. Enter, Nein oder Eingabeende brechen die Umstellung ab.
+
+Der Installer prüft Programm und Konfiguration vor dem Start. Er kontrolliert die aktive Version über `/healthz`, im Altbetrieb AMI, gegebenenfalls APS, die eingerichteten Control-Zugänge und den Status der freien Telefonwahl. Bei lokaler App kommen PHP-Proxy und getrennte Zugänge für Aktenabfrage und Telefonie hinzu. Bei einem pausierten Dienst entfallen die laufzeitabhängigen HTTP- und Proxyprüfungen bis zum manuellen Start. Der erste FHIR-Abgleich mit einem kurzlebigen Token muss in T2med ausgelöst werden.
+
+Nach den lokalen Dienstprüfungen ersetzt der Installer `/var/lib/kienzle/t2med.json` atomar mit Modus 0600. Die Datei enthält ausschließlich Modul, Version, Funktionsschalter und Versionsregeln. Die Bestandsabfrage liest die installierte Version, die verwaltete Installation und die Konfiguration. Auch ältere Installationen ohne Statusdatei werden erkannt. `app_anbindung` bezeichnet den eingerichteten App-Dienstzugang. Eine Dienstpause ändert diese Rolle nicht.
+
+### Unterbrechung und Rückgabewerte
+
+Bei einem Fehler stellt der Installer den bisherigen Programmstand, die gesicherten Konfigurationen und die betroffenen Dienstzustände wieder her. Nach einem harten Abbruch den Installer aus demselben entpackten Modul erneut als root starten. Bei ausstehender Wiederherstellung bleiben die lesenden Aufrufe gesperrt und melden Code 6. Nach erfolgreicher Rücknahme den Schritt erneut ausführen. Die privaten Sicherungen unter `/var/lib/kienzle/.t2med-install` und `/opt/.kienzlefon-t2med.previous` bis zur Klärung unverändert lassen. Die Rücknahme entfernt keine neu installierten Systempakete, angelegten Dienstkonten oder Datenverzeichnisse.
+
+| Code | Bedeutung |
+|---|---|
+| 0 | Erfolgreich |
+| 1 | Allgemeiner Fehler |
+| 2 | Abbruch durch den Benutzer |
+| 3 | Fehlende Voraussetzung oder unklarer Bestand |
+| 4 | Vorübergehend belegt oder Kanalstatus unklar |
+| 5 | Vorheriger Stand wiederhergestellt |
+| 6 | Offene oder fehlgeschlagene Wiederherstellung. Bei wiederholtem Fehler manuell prüfen. |
+
 
 ### Optionale dritte Komponente des Kombi-Installers
 
 Ein Aufrufer kann die T2med-Middleware auf dem Fon-Server oder auf einem separaten Linux-Rechner einrichten. Ein Release- und ein unveröffentlichter Entwicklungsstand verwenden denselben lokalen Quellbaum. Das Paket auf macOS oder Linux im Wurzelverzeichnis des gewünschten Stands bauen. Das Ausgabeverzeichnis muss existieren.
 
 ```sh
-bash scripts/pack.sh --output /absoluter/pfad/t2med.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/t2med-1.8.1.tar.gz
 ```
 
-Die Dateiliste in `installer/package-files.sh` bestimmt den Paketinhalt. Neue Programmdateien dort ergänzen. Der Bau übernimmt den aktuellen Dateiinhalt einschließlich uncommitteter Änderungen und prüft die beiden FHIR-Binaries gegen `libexec/SHA256SUMS`. Auf dem Zielrechner in ein neues Verzeichnis entpacken und den Inhalt prüfen.
+Die Dateiliste in `installer/package-files.sh` bestimmt den Paketinhalt. Neue Programmdateien dort ergänzen. Der Bau übernimmt den aktuellen Dateiinhalt einschließlich uncommitteter Änderungen. Der Kombi-Installer erwartet in `libexec/SHA256SUMS` ausschließlich die beiden Importer. Der Paketbau und der Middleware-Installer prüfen zusätzlich beide Connect-Programme gegen `libexec/SHA256SUMS.connect`. Auf dem Zielrechner in ein neues Verzeichnis entpacken und den Inhalt prüfen.
 
 ```sh
-tar -xzf /absoluter/pfad/t2med.tar.gz
+tar -xzf /absoluter/pfad/t2med-1.8.1.tar.gz
 cd t2med
 bash installer/install.sh --dry-run
 ```
 
-Der Dry-Run prüft die Paketbestandteile. Für einen expliziten AMI-Import benötigt der Zielrechner zusätzlich `python3` ab 3.11. Das Fon-Setup erzeugt bei aktiviertem AMI-Zugang eine geschützte TOML-Datei mit `schema_version = 1`. Mit `--dry-run --ami-connection-file DATEI` lässt sich auch diese Datei vorab prüfen.
+Der Dry-Run prüft die Paketbestandteile. Paketbau und Installer benötigen Python ab 3.11.
+
+### AMI-Export für den eigenständigen Monitor
+
+Diese Anleitung betrifft ausschließlich den eigenständigen AMI-Betrieb. Enthält der Export einen Abschnitt `[call_control]`, lehnt der Installer den AMI-Import ab. Dann den Dienstzugang über Control v2 einrichten.
+
+Das Fon-Setup erzeugt bei aktiviertem AMI-Zugang eine geschützte TOML-Datei mit `schema_version = 1`. Mit `--dry-run --ami-connection-file DATEI` lässt sich auch diese Datei vorab prüfen.
 
 **Auf dem Fon-Server** liest der Installer den lokalen Export direkt.
 
@@ -59,13 +142,14 @@ sudo bash installer/install.sh --ami-connection-file /geschuetzter/pfad/uebergab
 
 Der Installer übernimmt `ami.host`, `ami.port`, `ami.username`, `ami.secret` und TCP/TLS aus `ami.transport`. Er erwartet aktivierte AMI-Ereignisse (`events = "on"`). Die Quellfreigabe `allowed_source_ip` kann auch `"*"` sein.
 
-Das Arbeitsplatzmenü führt die Nummern aus `click_to_dial.extensions` und `transfer.extensions` jeweils einmal auf. Neue Nebenstellen starten als **inaktiv**. Zeigt das Menü etwa `2) 202 [inaktiv]`, aktiviert die Eingabe `2` diesen Platz. Mehrere Menünummern lassen sich gemeinsam eingeben, etwa `1 2 4`. Das Menü zeigt danach den neuen Zustand. Mit Enter oder `0` die Auswahl übernehmen. Bei `--reconfigure` erscheinen auch die früher deaktivierten Nummern. Bestehende GDT-Dateien bleiben auf der Platte. Die Wahl- und Vermittlungsrechte verwaltet die Fon-Anlage.
+Das Menü für GDT-Ziele führt die Nummern aus `click_to_dial.extensions` und `transfer.extensions` jeweils einmal auf. Neue Nebenstellen starten als **inaktiv**. Zeigt das Menü etwa `2) 202 [inaktiv]`, aktiviert die Eingabe `2` diesen Platz. Mehrere Menünummern lassen sich gemeinsam eingeben, etwa `1 2 4`. Das Menü zeigt danach den neuen Zustand. Mit Enter oder `0` die Auswahl übernehmen. Bei `--reconfigure` erscheinen auch die früher deaktivierten Nummern. Bestehende GDT-Dateien bleiben auf der Platte. Die Wahl- und Vermittlungsrechte verwaltet die Fon-Anlage.
 
 Wichtige Pfade:
 
 | Inhalt | Pfad |
 | --- | --- |
 | Anwendung | `/opt/kienzlefon-t2med` |
+| FHIR-Transport mit Kienzlefon-API-Key | `/opt/kienzlefon-t2med/libexec/kienzlefon-connect` |
 | FHIR-Import-Binary | `/opt/kienzlefon-t2med/libexec/fhir-importer` |
 | Konfiguration | `/etc/kienzlefon-t2med/config.toml` (`0640`) |
 | FHIR-Daten und Status | `/var/lib/kienzlefon-t2med` (`0700`, Dateien `0600`) |
@@ -78,7 +162,7 @@ Der Dienst läuft unprivilegiert und schreibt in das private Datenverzeichnis un
 
 ```sh
 git pull --ff-only
-sudo bash installer/install.sh --keep-config
+sudo bash installer/install.sh --update
 ```
 
 `--keep-config` übernimmt eine vorhandene Konfiguration ohne Nachfrage. Für bewusste Änderungen an Verbindungen oder Arbeitsplätzen:
@@ -87,7 +171,7 @@ sudo bash installer/install.sh --keep-config
 sudo bash installer/install.sh --reconfigure
 ```
 
-Ein normaler interaktiver Lauf fragt, ob vorhandene Einstellungen geändert werden sollen. Eine allein vorhandene `config.json` wird validiert und nach TOML migriert; die JSON-Datei bleibt als Altbestand erhalten. Sind beide vorhanden, hat TOML Vorrang. Bei einem Installationsfehler werden bekannte vorherige App-, TOML-, Unit- und Samba-Dateien wiederhergestellt; neu installierte Pakete, Dienstbenutzer und sichere leere Verzeichnisse werden nicht automatisch entfernt.
+Das Menü unterscheidet Softwareupdate und Konfiguration. Eine allein vorhandene `config.json` wird validiert und nach TOML migriert; die JSON-Datei bleibt als Altbestand erhalten. Sind beide vorhanden, hat TOML Vorrang. Bei einem Installationsfehler werden bekannte vorherige App-, TOML-, Unit- und Samba-Dateien wiederhergestellt; neu installierte Pakete, Dienstbenutzer und sichere leere Verzeichnisse werden nicht automatisch entfernt.
 
 Beim Update aus einem Paket den Installer aus dem frisch entpackten `t2med/` starten. `--keep-config` erhält vorhandenes TOML bytegleich. Ein expliziter Import ersetzt nur die fünf exportierten AMI-Werte, auch ohne Terminal. Nach einer Secret-Rotation dafür den aktuellen Export bzw. eine neue geschützte Kopie verwenden. Für weitere Änderungen im selben Lauf `--reconfigure` mit `--ami-connection-file` kombinieren. Der Installer lehnt die Kombination aus `--keep-config` und Import sowie ungültige oder deaktivierte Übergaben vor Dienst- und Konfigurationsänderungen ab.
 
@@ -114,13 +198,11 @@ Dann muss jedes Client-Unterverzeichnis extern bereitstehen; SMB-Gäste müssen 
 
 `gdtId`/Absender ist `AUFRUF`, der T2med-Absender/Empfänger `T2MED_PX`, die Importdatei `AUFRUFi.gdt`. Die Middleware schreibt nur eine echte Patientennummer in den GDT-Satz; eine FHIR-ID wird nicht ersatzweise verwendet. Ein neuer Aufruf ersetzt eine noch nicht importierte Datei desselben Arbeitsplatzes atomar.
 
-Für neue Arbeitsplätze bestimmt dieselbe Nummer den Platz in der App, das Telefon und das GDT-Unterverzeichnis. Führende Nullen zählen, etwa bei `001`. Bestehende individuelle Arbeitsplatzkennungen und GDT-Pfade bleiben beim Update erhalten.
-
-Für Platz **202** den Startpfad `/telepraxis-app.php?arbeitsplatz=202&benutzer=202` auf dem App-Server öffnen und als Lesezeichen speichern. Damit übernimmt die Telepraxis-App beim Öffnen Platz und Bearbeiter. Bei einem bestehenden Arbeitsplatz mit individueller Kennung setzt der Installer diese als Platz und die zugehörige Nebenstellennummer als Bearbeiter.
+Für GDT zählen die in T2med gewählte Nebenstelle und ihr eindeutiges Verzeichnis. Führende Nullen bleiben erhalten. Die persönliche Wahl eines anderen Telefons in der Praxis-App ändert das GDT-Ziel nicht.
 
 ## Telefonie-App und Netzwerk
 
-Das Webmenü **Telefonie-App einrichten** bietet die Befehle für Windows, macOS und Linux. Die lokalen Installer registrieren `tel:` und `callto:` sowie den Kompakt-Launcher im Benutzerprofil; Details stehen unter [Desktop-Clients](CLIENTS.md).
+Im eigenständigen AMI-Betrieb bietet das Webmenü **Telefonie-App einrichten** die Befehle für Windows, macOS und Linux. Die lokalen Installer registrieren `tel:` und `callto:` sowie den Kompakt-Launcher im Benutzerprofil; Details stehen unter [Desktop-Clients](CLIENTS.md).
 
 Nur benötigte LAN-Verbindungen freigeben: Middleware laut `http.listen`, SMB TCP 445 und AMI laut Konfiguration. Middleware und AMI nicht ins Internet exponieren. Die Web/API-Anwendung hat keinen Benutzerlogin; `allowed_hosts`, `allowed_networks`, Same-Origin-Prüfung und flüchtiges Bootstrap-Token ersetzen keine Netztrennung.
 
@@ -147,22 +229,19 @@ Im FHIR-Modus prüft `check-connections.php` AMI und den gespeicherten Bestand; 
 | AMI-Anmeldung fehlgeschlagen | Benutzer, Secret und IP-ACL am Asterisk-Server prüfen. |
 | Warteschlange fehlt | AMI-Verbindung, Queue-Name und Berechtigungen nach [Asterisk-Vertrag](AMI_DIALPLAN.md) prüfen. |
 | GDT übergeben, Akte bleibt zu | Arbeitsplatz, SMB-Pfad und T2med-Kalenderanbindung prüfen; die Webmeldung bestätigt nur die Dateiübergabe. |
+
 ## Nebenstellenanzeige der Kienzlefon-App
 
 Das Setup richtet einen lokalen App-Zugang ein und prüft eine bereits installierte Praxis-App über ihren eigenen PHP-Proxy. Eine ausdrücklich gewählte andere Telefoniequelle bleibt bei Updates ausgewählt. `--with-app-telephony` wählt die lokale Middleware auch dann ausdrücklich aus. Neue Dienstschlüssel werden pro Installation erzeugt. Bei einem erneuten Lauf bleibt der vorhandene Schlüssel gültig.
 
 ### Vollinstallation und Reparatur auf dem Fon-Server
 
-Für „Vollständige T2med-Middleware hier installieren und mit der App verbinden“ Kienzlefon **2.6.11** und T2med **1.5.6** zusammen auswählen. Damit lassen sich die Rufgruppen einer gekoppelten Praxis über einen authentifizierten App-Arbeitsplatz bedienen. Fon 2.6.10 unterstützt die lokale Zählereinrichtung. Der Universalinstaller übergibt Fon `--kombi --mit-t2med` und der Middleware `--with-app-telephony`. Bei einem Bestand mit Fon 2.6.9 den Fon-Schritt in diesen Lauf aufnehmen. Ist Fon bereits aktualisiert und der Control-Dienst eingerichtet, genügt für die Reparatur der Middleware:
+Bei der gemeinsamen Ersteinrichtung bereitet Fon mit `--mit-t2med` den Control-v2-Dienst vor. Nach der Installation der Praxis-App ruft der Universalinstaller die Middleware mit `--installieren --with-app-telephony` auf. Zum Nachrüsten oder Reparieren auf der installierten Paketversion den folgenden Aufruf verwenden.
 
 ```sh
-bash installer/install.sh --with-app-telephony
+sudo bash installer/install.sh --konfigurieren --with-app-telephony
 ```
 
-Fon übernimmt die vorhandene Anlagenkennung aus Control oder Statistik. Fehlt sie überall, erzeugt der Fon-Installer eine Kennung und speichert sie. Die Middleware prüft die Kennung in beiden Konfigurationen und in den geladenen Asterisk-Eingangs- und Ereigniskontexten. Bei widersprüchlichen Kennungen nennt sie die betroffenen Einstellungen. Eine Wiederholung verwendet die vorhandenen Schlüssel und dieselbe SQLite-Datei.
-
-Für neue Verbindungen erhält die Middleware einen eigenen Control-Schlüssel mit Modus 0600. Fon speichert den SHA-256-Fingerabdruck mit einer leeren Arbeitsplatzliste. Die Abschlussprüfung liest als `www-data` über den installierten PHP-Proxy alle vier Werte. Null ist gültig. Beginnt die Erfassung tagsüber, zeigt die Prüfung den Berliner Tageswert als Teiltag an.
-
-Ab Fon 2.6.11 registriert der lokale Installer zusätzlich den Fingerabdruck eines privaten Rufgruppenschlüssels. Die Fon-Administration gibt die Arbeitsplätze sowie Hinzufügen und Entfernen je Gruppe und Nebenstelle frei. Für eine Erstinstallation ohne GDT-Arbeitsplätze kann das Nebenstellenmenü mit Enter abgeschlossen werden. Die Anmeldung, die Arbeitsplatzbindung und die Antwortfelder für die App beschreibt der [Vertrag für Rufgruppen](TELEFONIE-STEUERUNG.md#gekoppelte-praxis-arbeitsplätze-ab-middleware-156-und-fon-2611).
+Die Middleware verwendet die von Fon bestätigte Anlagen- und Installationskennung. Der Einmalcode ist nur für die erste Verbindung oder eine ausdrücklich gewählte Reparatur erforderlich. Das Einrichten von GDT-Zielen und das Anlegen neuer Nebenstellen erfordern keine erneute Kopplung. Der dauerhafte Zugang liegt ausschließlich auf dem Middleware-Server.
 
 Für eine App auf einem anderen Rechner beim Middleware-Setup `--app-source-ip <private-IP-des-App-Servers>` verwenden. Der konfigurierte HTTP-Listener, seine erlaubten Hosts und das Praxisnetz/VPN müssen vom App-Server aus erreichbar sein. Dem dortigen App-Installer die private Basis-URL und den Wert der in `app_access.token_file` bezeichneten Schlüsseldatei über den geschützten Administrationsweg bereitstellen. Der App-Installer akzeptiert den Schlüssel über eine verdeckte Eingabe oder `--token-file`. Eine leere Liste von `allowed_clients` erlaubt die Übersicht. Für Schaltvorgänge gelten die zusätzlich eingerichteten Arbeitsplatz- und Anlagenrechte.

@@ -1,10 +1,18 @@
 # Architektur und Schnittstellen
 
-Ein PHP-CLI-Prozess unter systemd liefert Weboberfläche und API und hält AMI über ReactPHP offen. Standardquelle ist ein persistenter SQLite-Patientenbestand; die Go-Binary `libexec/fhir-importer` erneuert ihn nach einem T2med-Aufruf atomar. APS-Abfragen laufen nur im ausdrücklich konfigurierten Altbetrieb. Anrufzustand, Suchindex, Lookup-Cache und Wahl-/GDT-Aufträge liegen im Arbeitsspeicher. Rufgruppenaufträge liegen dauerhaft in einer eigenen SQLite-Datei.
+Ein PHP-CLI-Prozess unter systemd liefert Weboberfläche und API. Die App-Telefonie läuft über einen einzigen Control-v2-Dienstzugang zu Kienzlefon ab 3.2. Der eigenständige AMI-Monitor arbeitet unabhängig davon.
+
+Mit Fon 3.2 und Middleware 1.8.1 bestätigt `UnifiedControl` die Telefonrechte über `phone_access` und prüft das Verzeichnis je Revision und Laufzeit. `PhoneSelection` speichert pro Anlage, Installation und pseudonymem Benutzer die Nummer, Instanz, Sitzung und den Hash des Auswahlwerts in der geschützten SQLite-Datenbank. `CallDesk` trennt Ereignisse und offene Aufträge nach dieser Sitzung. Ein Wechsel verwirft den bisherigen Zugriff. Verbindungen zu Fon verwenden die Sitzungs- und Instanzheader sowie bei Aufträgen die aktuelle Revision. Die [App-Schnittstelle](TELEFONIE-3.2-APP.md) trennt GDT und Rufgruppen von der Telefonwahl.
+
+Die Middleware prüft die Anlagen- und Installationskennung über `GET /control/v2/connection`. Die persönlichen Telefone stammen nur aus dem aktuellen Fon-Verzeichnis. Für Telefonaktionen gelten ausschließlich die effektiven Rechte unter `phone_access.permissions` im Modus `directory`. Bei fehlender Freigabe, ungültiger Instanz oder unerreichbarer Anlage bleiben Aktionen gesperrt. `clients` enthält bei Fon ausschließlich Rufgruppenberechtigungen ohne zugeordnete Nebenstelle. `TelephonyControl` nutzt `/control/v2/plant/` und `/control/v2/routing/`. Die dort verwendete Nutzdatenstruktur der Version 1 bleibt erhalten. `/control/v2/statistics` liefert den vollständigen Tagesstand. `/control/v2/occupancy` dient der Belegungsprüfung. Alle Aufrufe verwenden dasselbe Ziel, dieselbe Quelladresse und denselben Dienstzugang. Die Praxis-App verwendet weiterhin die Middleware unter `/api/v1`.
+
+Standardquelle ist ein persistenter SQLite-Patientenbestand; die Go-Binary `libexec/fhir-importer` erneuert ihn nach einem T2med-Aufruf atomar. APS-Abfragen laufen nur im ausdrücklich konfigurierten Altbetrieb. Die Middleware hält den Anrufzustand und den Lookup-Cache im Arbeitsspeicher. Rufgruppenaufträge, persönliche Auswahl und Control-v2-Aufträge liegen in einer eigenen SQLite-Datei.
 
 Start: `php bin/server.php --config=/etc/kienzlefon-t2med/config.toml`; Demo: `php bin/server.php --demo --listen=127.0.0.1:8765`. Schema: [config.example.toml](../config.example.toml). FHIR-Daten liegen unter `/var/lib/kienzlefon-t2med`, Konfiguration und Secrets unter `/etc/kienzlefon-t2med`, jeweils außerhalb des GDT-Shares.
 
 ## HTTP-Vertrag
+
+Im Control-v2-Betrieb liefert der gemeinsame Monitor ein leeres `clients`-Feld, den Nebenstellenstatus und verfügbare Zähler. Persönliche Gespräche, Wahl, Vermittlung und Aktenaufruf sind nur über den authentifizierten [App-Proxy](TELEFONIE-3.2-APP.md) zugänglich. Die folgenden Browserfunktionen mit lokaler Client-ID gelten ausschließlich für den eigenständigen AMI-Monitor.
 
 Es gibt keinen Benutzerlogin und keine CORS-Freigabe. Browser-POSTs benötigen gleichen Origin und `X-Kienzlefon-Token` aus dem Bootstrap; native Clients holen dasselbe flüchtige Token. Erlaubte Netze und Hostnamen werden zusätzlich geprüft. Das Token ist kein Benutzerpasswort.
 
@@ -32,7 +40,7 @@ Es gibt keinen Benutzerlogin und keine CORS-Freigabe. Browser-POSTs benötigen g
 
 Lookup-Status sind `pending`, `resolved`, `ambiguous`, `not_found`, `timeout` und `error`. Mehrere Patienten bleiben getrennt. GDT darf nur die echte Patientennummer aus dem geprüften Lookup verwenden; nie die FHIR-ID.
 
-## AMI und Telefonie
+## Eigenständiger AMI-Monitor
 
 Bei AMI-Verbindung und periodisch werden `CoreShowChannels` und `QueueStatus` abgeglichen; Ereignisse während des Snapshots werden danach angewendet. Ausfall oder unvollständiger Snapshot setzt `stale`. Logische Anrufe, Kanäle, Brücken und Local-Kanalpaare bleiben getrennt.
 
@@ -46,7 +54,7 @@ Konfigurierte interne Ziele nutzen `Originate` mit `Application: Dial` und `Data
 
 Die optionale [Anruf- und Wegestatistik](ANRUFSTATISTIK.md) verarbeitet ausschließlich definierte Dialplan-UserEvents und speichert technische Eingangskennungen getrennt in `call-statistics.sqlite`. AMI-Snapshots und HTTP-GETs zählen nicht. Erfassungslücken bleiben als `partial` sichtbar; die Live-Telefonie kann gleichzeitig wieder aktuell sein.
 
-Der FHIR-Importer liest paginiert `GET /Patient`. Nur ein vollständiger validierter Lauf ersetzt die SQLite-Datei. Der Bearer-Token gelangt über stdin zum Kindprozess; der eingebettete Demo-API-Key erlaubt 100 Requests. Der TEMP-Suchindex normalisiert Namen und Rufnummern, ergänzt den Ortsnummern-Endvergleich und wird beim Dienststart aus Originalwerten aufgebaut.
+Der FHIR-Importer liest paginiert `GET /Patient`. Nur ein vollständiger validierter Lauf ersetzt die SQLite-Datei. Die separate Binary `kienzlefon-connect` erhält den Bearer-Token über stdin und ergänzt für jede HTTPS-Anfrage den eingebetteten Kienzlefon-API-Key. Der TEMP-Suchindex normalisiert Namen und Rufnummern, ergänzt den Ortsnummern-Endvergleich und wird beim Dienststart aus Originalwerten aufgebaut.
 
 APS-Altbetrieb: `POST /aps/rest/praxis/patient/suche/find` mit Basic Auth und `{suchmaske, ignoreSichtbarkeit:false}`. Es werden keine weiteren APS-Stammdaten-Endpunkte vorausgesetzt.
 
@@ -65,7 +73,7 @@ Versand werden offene UUIDs ausschließlich per GET abgefragt; terminale Ergebni
 bleiben mindestens sieben Tage, ungewisse Ergebnisse ohne automatische Löschung.
 Die Anlage prüft Freigaben, Revision und letzten Teilnehmer atomar beim Anwenden.
 
-`app_access` authentifiziert ausschließlich Overview und die beiden Routingrouten.
+Der Basis-Bearer authentifiziert die Übersicht und die Rufgruppenrouten. Der App-Proxy nutzt eigene Schlüssel für Patientensuche und Telefonie.
 Ein Bearer-Zugriff fällt niemals in Patienten-, Wahl-, Vermittlungs- oder
 GDT-Funktionen durch. Schlüsselrotation wird ohne Browser-Geheimnisse unterstützt.
 Konfiguration und Abnahme: [Telefonie-Steuerung](TELEFONIE-STEUERUNG.md).

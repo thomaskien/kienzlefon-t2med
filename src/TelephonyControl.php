@@ -8,6 +8,8 @@ use function React\Promise\resolve;
 final class TelephonyControl
 {
     private ?RoutingJournal $journal=null;
+    private ?UnifiedControl $connection = null;
+    public function bind(UnifiedControl $connection): void { $this->connection = $connection; }
     private \Closure $send;
     private \Closure $sendRouting;
     private \Closure $wall;
@@ -29,22 +31,29 @@ final class TelephonyControl
         $this->mono=\Closure::fromCallable($mono ?? static fn()=>hrtime(true)/1e9);
         $this->send=\Closure::fromCallable($transport ?? (new ControlTransport($config['telephony_control']))->request(...));
         $routing = $config['telephony_control'];
-        if ($this->paired()) $routing['token_file'] = $routing['routing_token_file'];
+        if (!$this->unified() && $this->paired()) $routing['token_file'] = $routing['routing_token_file'];
         $this->sendRouting = \Closure::fromCallable($transport ?? (new ControlTransport($routing))->request(...));
         if ($demo) $this->journal=new RoutingJournal(':memory:');
         if ($this->enabled()) $this->failure='source_disconnected';
     }
     private function enabled(): bool { return $this->config['telephony_control']['enabled']; }
+    public function unified(): bool { return ($this->config['telephony_control']['mode'] ?? '') === 'unified'; }
+    private function route(string $path): string
+    {
+        if (!$this->unified()) return '/control/v1/'.$path;
+        return '/control/v2/'.(str_starts_with($path, 'routing/') ? '' : 'plant/').$path;
+    }
     private function paired(): bool
     {
-        return ($this->config['telephony_control']['routing_token_file'] ?? '') !== '';
+        return $this->unified() || ($this->config['telephony_control']['routing_token_file'] ?? '') !== '';
     }
 
     /** The App credential is bound to this PBX. Fetch policy again for each authorization. */
     public function workplaces(): PromiseInterface
     {
+        if ($this->connection && !$this->connection->permits('routing')) throw new ControlError('client_forbidden');
         if (!$this->paired() || !$this->enabled() || $this->demo) throw new ControlError('not_supported');
-        return ($this->sendRouting)('GET', '/control/v1/routing/workplaces', null)->then(function ($response) {
+        return ($this->sendRouting)('GET', $this->route('routing/workplaces'), null)->then(function ($response) {
             $status = $response['status'];
             if ($status !== 200) throw new ControlError(match ($status) {
                 401, 403 => 'upstream_authentication_failed', 404, 501 => 'state_unavailable', default => 'upstream_unreachable'
@@ -93,17 +102,26 @@ final class TelephonyControl
     }
     public function aiEnabled(): bool { return $this->demo || ($this->snapshot['ai_enabled'] ?? false); }
     public function connected(): bool { return $this->caps!==null && $this->snapshot!==null; }
+    public function verifiedFor(string $epoch): bool
+    {
+        return $this->connected() && ($this->snapshot['epoch'] ?? null) === $epoch
+            && $this->snapshot['live'] !== null && $this->snapshot['routing'] !== null;
+    }
     public function stop(): void { foreach($this->timers as $timer) Loop::cancelTimer($timer); $this->timers=[]; }
     public function refresh(): PromiseInterface
     {
         if (!$this->enabled() || $this->demo || $this->refreshing) return resolve(null);
+        if ($this->connection && !$this->connection->permits('live')) {
+            $this->caps = $this->snapshot = null;
+            return resolve(null);
+        }
         $this->refreshing=true; $start=$this->tick();
-        $cap=$this->caps===null ? ($this->send)('GET','/control/v1/capabilities',null)->then(function($r){
+        $cap=$this->caps===null ? ($this->send)('GET',$this->route('capabilities'),null)->then(function($r){
             if ($r['status']!==200) throw new ControlError(in_array($r['status'],[401,403],true)?'upstream_authentication_failed':'upstream_unreachable');
             if (!is_array($r['body']) || !TelephonyContract::valid('ControlCapabilities',$r['body'],true) || $r['body']['pbx_id']!==$this->config['telephony_control']['pbx_id']) throw new ControlError('state_unavailable');
             $this->caps=TelephonyContract::project('ControlCapabilities',$r['body']);
         }) : resolve(null);
-        return $cap->then(fn()=>($this->send)('GET','/control/v1/state',null))->then(function($r) use($start){
+        return $cap->then(fn()=>($this->send)('GET',$this->route('state'),null))->then(function($r) use($start){
             if ($r['status']!==200) throw new ControlError(in_array($r['status'],[401,403],true)?'upstream_authentication_failed':'upstream_unreachable');
             $s=$r['body'];
             if (!is_array($s) || ($s['schema_version']??null)!==1 || ($s['pbx_id']??null)!==$this->config['telephony_control']['pbx_id'] || !array_key_exists('pbx_epoch',$s) || ($s['pbx_epoch']!==null&&!TelephonyContract::valid('UUID',$s['pbx_epoch'])) || TelephonyContract::timestamp($s['generated_at']??null)===null) throw new ControlError('state_unavailable');
@@ -114,7 +132,7 @@ final class TelephonyControl
             if ($ext) foreach($s['extensions'] as $e) if (!TelephonyContract::valid('ControlExtension',$e,true)) {$ext=false;break;}
             if ($r&&$ext) $r=TelephonyContract::routingSemantics($s['routing_control'],$s['extensions']); else $r=false;
             if (($l&&$s['live_counters']['status']==='current'&&$s['live_counters']['pbx_epoch']!==$s['pbx_epoch']) || ($r&&$s['routing_control']['available']&&$s['routing_control']['pbx_epoch']!==$s['pbx_epoch'])) throw new ControlError('state_unavailable');
-            $this->snapshot=['ai_enabled'=>($s['ai_enabled'] ?? false) === true,'live'=>$l?TelephonyContract::project('LiveCounters',$s['live_counters']):null,'routing'=>$r?TelephonyContract::project('RoutingControl',$s['routing_control']):null,'extensions'=>$r?array_map(fn($e)=>TelephonyContract::project('ControlExtension',$e),$s['extensions']):[]];
+            $this->snapshot=['epoch'=>$s['pbx_epoch'],'ai_enabled'=>($s['ai_enabled'] ?? false) === true,'live'=>$l?TelephonyContract::project('LiveCounters',$s['live_counters']):null,'routing'=>$r?TelephonyContract::project('RoutingControl',$s['routing_control']):null,'extensions'=>$r?array_map(fn($e)=>TelephonyContract::project('ControlExtension',$e),$s['extensions']):[]];
             $this->received=$this->tick(); $this->roundtrip=max(0,($this->received-$start)*1000); $this->failure='source_incomplete'; $this->writeFailure='state_unavailable';
         })->then(function(){$this->refreshing=false;},function(\Throwable $e){
             $this->writeFailure=$e instanceof ControlError && in_array($e->reason,['upstream_timeout','upstream_unreachable','upstream_authentication_failed'],true)?$e->reason:'state_unavailable';
@@ -139,9 +157,12 @@ final class TelephonyControl
         // Preserve the producer's age; add transport and monotonic local residence.
         return (int)ceil(max($v['age_ms']+$this->roundtrip+max(0,($this->tick()-$this->received)*1000),max(0,($this->now()-(TelephonyContract::timestamp($v['as_of'])??0))*1000)));
     }
-    public function view(array $localExtensions, ?float $stateAt, array $statistics): array
+    public function view(array $localExtensions, ?float $stateAt, array $statistics, bool $directory = false): array
     {
         if($this->demo && $this->snapshot===null) $this->demoState($localExtensions);
+        if ($this->connection && !$this->connection->permits('live',$this->snapshot['epoch'] ?? null)) {
+            $this->snapshot = $this->caps = null;
+        }
         $live=$this->snapshot['live']??$this->unavailableLive($this->failure);
         $routing=$this->snapshot['routing']??$this->unavailableRouting($this->failure);
         if (!$this->demo && $this->caps!==null) {
@@ -152,13 +173,14 @@ final class TelephonyControl
         if ($live['status']==='current') { $live['age_ms']=$this->age($live); if($live['age_ms']>=10000)$live=$this->unavailableLive('stale'); }
         if ($routing['available']) { $routing['age_ms']=$this->age($routing); if($routing['age_ms']>=10000)$routing=$this->unavailableRouting('stale'); }
         $byId=array_column($this->snapshot['extensions']??[],null,'id'); $local=array_column($localExtensions,null,'id');
-        $ids = array_diff(array_unique(array_merge(array_keys($local), array_keys($byId))), $this->config['telephony']['inactive_extensions']);
+        $inactive = $this->unified() ? [] : $this->config['telephony']['inactive_extensions'];
+        $ids = array_diff($directory && ($this->unified() || $local) ? array_keys($local) : array_unique(array_merge(array_keys($local), array_keys($byId))), $inactive);
         $extensions=[];
         $stateAge=$stateAt===null?null:(int)max(0,ceil(($this->now()-$stateAt)*1000));
         foreach($ids as $id){
             $e=$local[$id]??null; $known=$e!==null&&$stateAge!==null&&$stateAge<10000;
             $state=$known?($e['state']??'unknown'):'unknown'; if(!in_array($state,['idle','ringing','busy','offline','unknown'],true))$state='unknown';
-            $extensions[]=['id'=>(string)$id,'label'=>$byId[$id]['label']??$e['label']??(string)$id,'state'=>$state,'state_as_of'=>$known?gmdate('Y-m-d\TH:i:s\Z',(int)$stateAt):null,'state_age_ms'=>$known?$stateAge:null,'routing'=>$routing['available']?($byId[$id]['routing']??self::unknownRouting()):self::unknownRouting()];
+            $extensions[]=['id'=>(string)$id,'label'=>($directory ? ($e['label']??null) : null)??$byId[$id]['label']??$e['label']??(string)$id,'state'=>$state,'state_as_of'=>$known?gmdate('Y-m-d\TH:i:s\Z',(int)$stateAt):null,'state_age_ms'=>$known?$stateAge:null,'routing'=>$routing['available']?($byId[$id]['routing']??self::unknownRouting()):self::unknownRouting()];
         }
         return ['schema_version'=>1,'generated_at'=>$this->stamp(),'source'=>$this->demo?'demo':'live','capabilities'=>['live_counters'=>$this->caps['features']['live_counters']??false,'routing_control'=>$this->caps['features']['routing_control']??false,'call_statistics'=>$this->demo||$this->config['call_statistics']['enabled']],'live_counters'=>$live,'routing_control'=>$routing,'extensions'=>$extensions,'call_statistics'=>$statistics];
     }
@@ -218,7 +240,7 @@ final class TelephonyControl
             $job=array_replace($job,['state'=>'applied','applied_at'=>$this->stamp(),'result_revision'=>$this->snapshot['routing']['revision'],'changed'=>$changed,'error'=>null]);$j->update($job,$this->now());return resolve($this->get($c['request_id'],$clients,$pairedPbx));
         }
         $this->polling[$c['request_id']]=true;
-        try{$promise=($this->commandTransport($pairedPbx))('POST','/control/v1/routing/requests',$c);}catch(\Throwable $e){$promise=\React\Promise\reject($e);}
+        try{$promise=($this->commandTransport($pairedPbx))('POST',$this->route('routing/requests'),$c);}catch(\Throwable $e){$promise=\React\Promise\reject($e);}
         // Accept asynchronously: callers poll the same UUID, never block waiting for application.
         $promise->then(fn($r)=>$this->receive($c,$r,false),fn(\Throwable $e)=>$this->markUnknown($c,$e instanceof ControlError?$e->reason:'state_unknown'))->then(function()use($c){unset($this->polling[$c['request_id']]);$this->refresh();},function()use($c){unset($this->polling[$c['request_id']]);});
         return resolve($this->get($c['request_id'],$clients,$pairedPbx));
@@ -249,7 +271,7 @@ final class TelephonyControl
     }
     public function poll(): void
     {
-        if($this->demo||!$this->enabled())return;
+        if($this->demo||!$this->enabled() || ($this->connection && !$this->connection->permits('routing')))return;
         try{$ids=$this->journal()->pending();}catch(\Throwable){return;}
         foreach($ids as $id){
             if(count($this->polling)>=8)break;
@@ -262,7 +284,7 @@ final class TelephonyControl
                 if ($row['paired_pbx'] !== null && (!$this->paired() || $row['paired_pbx'] !== $this->config['telephony_control']['pbx_id'])) {
                     unset($this->polling[$id]); continue;
                 }
-                ($this->commandTransport($row['paired_pbx']))('GET','/control/v1/routing/requests/'.$id,null)->then(fn($r)=>$this->receive($c,$r,true),fn()=>null)->then(function()use($id){unset($this->polling[$id]);},function()use($id){unset($this->polling[$id]);});
+                ($this->commandTransport($row['paired_pbx']))('GET',$this->route('routing/requests/').$id,null)->then(fn($r)=>$this->receive($c,$r,true),fn()=>null)->then(function()use($id){unset($this->polling[$id]);},function()use($id){unset($this->polling[$id]);});
             } catch(\Throwable) { unset($this->polling[$id]); }
         }
     }

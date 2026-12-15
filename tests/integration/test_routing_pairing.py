@@ -207,7 +207,7 @@ class RoutingPairing(unittest.TestCase):
                 self.assertEqual(status,403)
                 self.assertIn(reply["error"]["code"],("not_eligible","admin_locked"))
         self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                 workplace_mode="selected",workplace_ids=(b,)))
+                                 routing_allowlist=(b,)))
         self.assertEqual(self.api(result_path,seat=a)[0],403)
 
     def test_selected_empty_revoked_readonly_and_legacy(self):
@@ -217,7 +217,7 @@ class RoutingPairing(unittest.TestCase):
         self.assertEqual(self.api(SCOPE)[1]["client_ids"],[a,b])
         for ids in ((a,"fon-only"),()):
             self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                    workplace_mode="selected",workplace_ids=ids))
+                                    routing_allowlist=ids))
             scope = self.api(SCOPE)[1]
             self.assertEqual((scope["mode"], scope["client_ids"]), ("selected", [a] if ids else []))
             self.assertEqual(self.api(ROUTING,self.command(b,False),b)[0],403)
@@ -229,7 +229,7 @@ class RoutingPairing(unittest.TestCase):
             else:
                 self.assertEqual(self.api(result,seat=a)[0],403)
         self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                workplace_mode="all",remote_enabled=False))
+                                routing_allowlist=None,remote_enabled=False))
         self.assertFalse(self.api(SCOPE)[1]["remote_enabled"])
         self.assertEqual(self.api(ROUTING,self.command(a,False),a)[1]["error"]["code"], "global_disabled")
         self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,remote_enabled=True))

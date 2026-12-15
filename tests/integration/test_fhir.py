@@ -72,7 +72,7 @@ class FhirIntegration(unittest.TestCase):
         cls.temp=tempfile.TemporaryDirectory(prefix='kf-fhir-'); cls.root=Path(cls.temp.name)
         binary=cls.root/'importer'
         env={**os.environ,'GOCACHE':os.environ.get('GOCACHE','/tmp/kienzlefon-fhir-go-cache')}
-        subprocess.run(['sh',str(ROOT/'fhir-importer/build.sh'),str(binary)],input=b'mock-fhir-key',env=env,check=True,capture_output=True)
+        subprocess.run(['sh',str(ROOT/'fhir-importer/build.sh'),str(binary)],input=b'mock-fhir-key\r\n',env=env,check=True,capture_output=True)
         cert,key=cls.root/'cert.pem',cls.root/'key.pem'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(cert),'-days','1','-subj','/CN=localhost'],check=True,capture_output=True)
         cls.fhir=http.server.ThreadingHTTPServer(('127.0.0.1',0),FHIR);cls.fhir.requests=[]
@@ -202,6 +202,22 @@ class FhirIntegration(unittest.TestCase):
         self.log.flush();self.log.seek(0);log=self.log.read()
         for secret in ['valid-once','broken-on-page-two','expired-credential','mock-launch-secret','mock-fhir-key']:
             self.assertNotIn(secret,log);self.assertNotIn(secret,Path(str(self.db)+'.status.json').read_text());self.assertNotIn(secret.encode(),self.db.read_bytes())
+
+    def test_02_missing_connect_preserves_directory_and_makes_no_request(self):
+        connector = self.root / 'kienzlefon-connect'
+        disabled = self.root / 'disabled-connect'
+        previous = self.db.read_bytes()
+        requests = len(self.fhir.requests)
+        connector.rename(disabled)
+        try:
+            self.launch('missing-connect')
+            job = self.finished()['job']
+            self.assertEqual(job['state'], 'error')
+            self.assertIn('Kienzlefon Connect', job['message'])
+            self.assertEqual(len(self.fhir.requests), requests)
+            self.assertEqual(self.db.read_bytes(), previous)
+        finally:
+            disabled.rename(connector)
 
     def test_03_wrong_target_concurrent_import_and_csrf(self):
         before=len(self.fhir.requests)

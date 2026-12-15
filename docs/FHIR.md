@@ -28,15 +28,11 @@ Die Query-Variante übergibt Parameter in der aufgerufenen URL. Bei `#` verarbei
 
 Die Seite entfernt Query oder Fragment aus der sichtbaren Adresse und startet genau einen Auftrag. Gemischte, doppelte, unvollständige oder nicht ersetzte Parameter werden abgewiesen. Neuladen wiederholt den Import nicht. Ohne Parameter zeigt die Seite nur den letzten Status.
 
-## Kontingent des Demo-API-Keys
-
-Der eingebettete T2med-Demo-API-Key erlaubt nur **100 Requests**. Das sind weder 100 Patienten noch 100 vollständige Abgleiche: Ein paginierter Patientenabruf benötigt mehrere Requests. Die anschließende lokale Suche im gespeicherten Bestand benötigt keinen FHIR-Request.
-
 ## Serverseitiger Ablauf
 
 `POST /api/v1/fhir/import` übernimmt `kontextId`, `fhirBasisUrl`, `oAuthToken` und eine UUID. Die Basisadresse muss `fhir.base_url` entsprechen; der Kontext filtert keine Patienten. Netzwerk-, Host-, Origin- und Token-Prüfungen bleiben aktiv.
 
-`/opt/kienzlefon-t2med/libexec/fhir-importer` enthält den Demo-API-Key. Der Bearer-Token geht nur über stdin an den Kindprozess, nicht über Argumente, Umgebung, Dateien, SQLite oder Status. Es gibt keinen automatischen Token-Refresh.
+Der Installer legt `fhir-importer` und `kienzlefon-connect` unter `/opt/kienzlefon-t2med/libexec/` ab. Pro angeforderter Seite startet der Importer Connect über private Prozess-Pipes. Connect ergänzt den Kienzlefon-API-Key, authentifiziert den HTTPS-Lesezugriff mit dem von T2med übergebenen Bearer-Token und gibt die FHIR-Antwort an den Importer zurück. Fehlt Connect, meldet der Import einen Fehler. Die lokale Rufnummernsuche kann den letzten erfolgreichen Bestand weiterverwenden.
 
 Der Importer liest `GET /Patient`, folgt nur zulässigen Folgeseiten am konfigurierten Ziel und prüft Bundles, IDs, Patientennummern, Gesamtzahl, Schleifen und Limits. Redirects und Umgebungs-Proxies sind deaktiviert. Nur ein vollständiger erfolgreicher Lauf aktiviert die neue SQLite-Datei atomar; bei Fehler oder Abbruch bleibt der bisherige Bestand aktiv. Parallele Importe werden verhindert. Das Schließen des Browsers bricht einen angenommenen Import nicht ab.
 

@@ -2,8 +2,15 @@
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 const labels = {pending:'Patient wird gesucht …', resolved:'Zugeordnet', ambiguous:'Mehrere mögliche Patienten · bitte auswählen', not_found:'Kein Patient gefunden', timeout:'Suche hat zu lange gedauert', error:'Patientensuche derzeit nicht erreichbar', requested:'Auftrag angenommen', ringing_extension:'Nebenstelle klingelt', dialing_target:'Ziel wird gewählt', ringing_target:'Ziel klingelt', connected:'Verbunden', ended:'Beendet', failed:'Nicht verbunden', unknown:'Ergebnis ungewiss · Telefon prüfen', demo:'Demo · kein Anruf ausgelöst'};
-const extensionLabels = {busy:'BELEGT',ringing:'klingelt',idle:'FREI',offline:'Nicht erreichbar',unknown:'Status unbekannt'};
+const extensionLabels = {dialing:'Wählt',busy:'BELEGT',ringing:'klingelt',idle:'FREI',offline:'Nicht erreichbar',unknown:'Status unbekannt'};
 const transferLabels = {preparing:'Vermittlung wird vorbereitet',requested:'Vermittlung angefordert',ringing:'Ziel klingelt',consulting:'Rückfrage läuft',completing:'Vermittlung wird abgeschlossen',cancelling:'Rückkehr zum Anrufer läuft',transferred:'Gespräch vermittelt',cancelled:'Zurück beim Anrufer',failed:'Vermittlung fehlgeschlagen',unknown:'Status ungewiss · Telefon prüfen'};
+Object.assign(labels, {dialing_employee:'Eigenes Telefon wird angewählt',employee_answered:'Eigenes Telefon angenommen',target_answered:'Ziel hat angenommen',unconfirmed:'Verbindung unbestätigt'});
+Object.assign(transferLabels, {consult_requested:'Rückfrage angefordert',dialing_target:'Vermittlungsziel wird gewählt',returning:'Rückruf an eigene Nebenstelle',returned:'Zurück beim Anrufer',target_connected:'Ziel verbunden',priority_queue:'Priorisierte Warteschlange'});
+const reasonLabels = {busy:'Besetzt',rejected:'Abgewiesen',no_answer:'Keine Antwort',no_capacity:'Kein freier Sprachkanal',unavailable:'Nicht erreichbar',answered_elsewhere:'Andernorts angenommen',state_lost:'Telefonstatus verloren'};
+const statusLabel = job => [labels[job.phase] || transferLabels[job.phase] || job.phase, reasonLabels[job.reason]].filter(Boolean).join(' · ');
+const phoneReady = data => Boolean(data && !data.stale && (data.call_control_version === 2 ? data.available && controlAge(0) < 10000 : data.ami_connected));
+const phoneHint = 'Telefon in der Praxis-App auswählen.';
+let monitorOnly = false;
 let token = '', clients = [], demo = false, polling = false, toastTimer, pollTimer, latestSearch = null, latestData = null, pendingDial = null, pendingTransfer = null, dialBusy = false, transferStartBusy = false, compact = true;
 const opening = new Set(), requestIds = new Map(), expanded = new Set(), transferActions = new Set(), transferRequestIds = new Map(), transferControlIds = new Map(), knownTransfers = new Map();
 const outgoingActions = new Set(), outgoingRetryIds = new Map(), retriedOutgoing = new Set(), dismissedOutgoing = new Set();
@@ -107,7 +114,7 @@ async function openPatient(lookupId, patient, button, closeOnSuccess = false) {
 }
 function patientAction(button,lookupId,p,index) {
   button.dataset.action = 'patient'; button.dataset.lookup = lookupId; button.dataset.patientIndex = index;
-  button.disabled = !Number.isInteger(p.patient_number) || !lookupId || opening.has(`${$('client').value}:${lookupId}:${p.patient_number}`);
+  button.disabled = monitorOnly || !Number.isInteger(p.patient_number) || !lookupId || opening.has(`${$('client').value}:${lookupId}:${p.patient_number}`);
   button.title = Number.isInteger(p.patient_number) ? `Akte öffnen: ${patientName(p)} · Nr. ${p.patient_number}` : "Keine eindeutige Patientennummer · Aktenaufruf gesperrt";
 }
 function patientList(lookupId,patients,status) {
@@ -125,7 +132,7 @@ function patientList(lookupId,patients,status) {
 }
 function transferAllowed(call,data = latestData) {
   const extension = clients.find(c => c.id === $('client').value)?.extension;
-  return Boolean(extension && data && !data.stale && data.ami_connected && call?.state === 'connected' && Array.isArray(call.transfer_extensions) && call.transfer_extensions.includes(extension));
+  return Boolean(extension && data && phoneReady(data) && call?.state === 'connected' && Array.isArray(call.transfer_extensions) && call.transfer_extensions.includes(extension));
 }
 function transferButton(call,small = false) {
   const button = el('button',small ? 'icon-button transfer-button' : 'secondary transfer-button',small ? '↪' : 'Gespräch vermitteln');
@@ -197,8 +204,8 @@ function retryDisabledReason(call, own, stale) {
 }
 function outgoingRow(call, selectedId) {
   const row = el('div','outgoing-row'); row.dataset.key = call.request_id;
-  const summary = el('div','outgoing-summary'); summary.append(el('span',null,`${call.extension} → ${call.number}`),el('span','muted',labels[call.phase] || call.phase));
-  const actions = el('div','outgoing-actions'), own = Boolean(selectedId && call.client_id === selectedId), busy = outgoingActions.size > 0, stale = latestData.stale || !latestData.ami_connected;
+  const summary = el('div','outgoing-summary'); summary.append(el('span',null,`${call.extension} → ${call.number}`),el('span','muted',statusLabel(call)));
+  const actions = el('div','outgoing-actions'), own = Boolean(selectedId && call.client_id === selectedId), busy = outgoingActions.size > 0, stale = !phoneReady(latestData);
   const retry = el('button','secondary','Nochmal versuchen'); retry.type = 'button'; retry.dataset.action = 'outgoing-retry'; retry.dataset.requestId = call.request_id;
   retry.disabled = busy || dialBusy || stale || !own || !call.can_retry || Boolean(call.retried_as) || retriedOutgoing.has(call.request_id);
   retry.title = retry.disabled && !(busy || dialBusy) ? retryDisabledReason(call,own,stale) : busy || dialBusy ? 'Eine andere Aktion läuft gerade.' : 'Neuen Rückrufversuch anlegen';
@@ -218,13 +225,13 @@ function renderOutgoing() {
 function render(data, unreachable = false, syncJobs = true) {
   data = {...data,outgoing:(data.outgoing || []).filter(call => !dismissedOutgoing.has(call.request_id))}; latestData = data;
   if (syncJobs && !unreachable) syncTransfers(data.transfers);
-  const stale = data.stale || !data.ami_connected, calls = stale ? [] : data.calls;
+  const stale = !phoneReady(data), calls = stale || monitorOnly ? [] : data.calls;
   const status = unreachable ? 'Middleware nicht erreichbar' : stale ? 'Telefonie nicht aktuell' : demo ? 'Demo aktiv' : 'Telefonie verbunden';
   $('connection').textContent = status; $('connection').className = 'connection ' + (stale ? 'bad' : 'ok');
   $('compact-connection').className = 'status-dot ' + (stale ? 'bad' : 'ok'); $('compact-connection').setAttribute('aria-label',status); $('compact-connection').title = status;
   document.querySelector('.live-label').textContent = stale ? 'NICHT AKTUELL' : 'LIVE';
   $('offline').hidden = !stale; $('compact-offline').hidden = !stale; $('compact-offline').textContent = status;
-  const waitingCount = data.schema_version === 1 ? (controlFresh(data.live_counters) ? data.live_counters.waiting : '–') : stale ? '–' : data.queues.reduce((n,q) => n + q.waiting_count,0), activeCount = stale ? '–' : calls.filter(c => c.state === 'connected').length;
+  const waitingCount = data.schema_version === 1 ? (controlFresh(data.live_counters) ? data.live_counters.waiting : '–') : stale ? '–' : data.queues.reduce((n,q) => n + q.waiting_count,0), activeCount = stale || monitorOnly ? '–' : calls.filter(c => c.state === 'connected').length;
   $('waiting-count').textContent = waitingCount; $('active-count').textContent = activeCount; $('extension-count').textContent = data.extensions.length;
   $('compact-counts').textContent = `${waitingCount} warten · ${activeCount} ${activeCount === 1 ? 'Gespräch' : 'Gespräche'}`;
   document.title = `${demo ? 'DEMO · ' : ''}${stale ? status : `${waitingCount} warten · ${activeCount} ${activeCount === 1 ? 'Gespräch' : 'Gespräche'}`} · kienzlefon`;
@@ -239,7 +246,13 @@ function render(data, unreachable = false, syncJobs = true) {
       compactWaiting.push(compactRow(call,entry,`queue-${queue.name}-${call.id}`,false,queue.name)); waiting = true;
     }
   }
-  if (!waiting) { queueNodes.push(el('p','empty',stale ? 'Verbindung wird wiederhergestellt …' : 'Niemand wartet.')); compactWaiting.push(el('p','compact-empty',stale ? 'Anrufstatus nicht verfügbar.' : 'Niemand wartet.')); }
+  if (!waiting) {
+    const empty = data.call_control_version === 2
+      ? (waitingCount === '–' ? 'Warteschlange nicht verfügbar.' : waitingCount === 0 ? 'Niemand wartet.' : String(waitingCount) + ' warten in der Praxis.')
+      : 'Niemand wartet.';
+    queueNodes.push(el('p','empty',stale ? 'Verbindung wird wiederhergestellt …' : empty));
+    compactWaiting.push(el('p','compact-empty',stale ? 'Anrufstatus nicht verfügbar.' : empty));
+  }
   reconcile($('queues'),queueNodes); reconcile($('compact-waiting'),compactWaiting);
   const conversations = calls.filter(c => c.state !== 'waiting'), currentExtension = clients.find(c => c.id === $('client').value)?.extension;
   const ownState = stale ? 'unknown' : data.extensions.find(ext => ext.id === currentExtension)?.state || 'unknown';
@@ -247,8 +260,8 @@ function render(data, unreachable = false, syncJobs = true) {
   $('compact-own-status').className = 'extension-status ' + ownState;
   const own = conversations.filter(c => currentExtension && c.extensions.includes(currentExtension)), others = conversations.filter(c => !own.includes(c));
   const allCallsShown = !$('compact-conversations').hidden;
-  reconcile($('calls'),conversations.length ? conversations.map(c => callCard(c)) : [el('p','empty',stale ? 'Aktueller Gesprächsstatus nicht verfügbar.' : 'Zurzeit keine Gespräche.')]);
-  reconcile($('compact-own'),own.length || allCallsShown ? own.map(c => compactRow(c,null,`own-${c.id}`,true)) : [el('p','compact-empty',stale ? 'Gesprächsstatus nicht verfügbar.' : 'Keine eigenen Gespräche.')]);
+  reconcile($('calls'),conversations.length ? conversations.map(c => callCard(c)) : [el('p','empty',monitorOnly ? phoneHint : stale ? 'Aktueller Gesprächsstatus nicht verfügbar.' : 'Zurzeit keine Gespräche.')]);
+  reconcile($('compact-own'),own.length || allCallsShown ? own.map(c => compactRow(c,null,`own-${c.id}`,true)) : [el('p','compact-empty',monitorOnly ? phoneHint : stale ? 'Gesprächsstatus nicht verfügbar.' : 'Keine eigenen Gespräche.')]);
   const otherCalls = others.map(c => {
     const row = compactRow(c,null,`all-${c.id}`);
     row.querySelector('.row-mark').textContent = c.extensions[0] || '☎';
@@ -275,10 +288,11 @@ function render(data, unreachable = false, syncJobs = true) {
   for (const key of expanded) if (!presentKeys.has(key)) expanded.delete(key);
 }
 function extensionDialReason(target,data = latestData) {
+  if (monitorOnly) return phoneHint;
   const client = clients.find(c => c.id === $('client').value);
   if (!client) return 'Zuerst einen Arbeitsplatz wählen.';
-  if (!data || data.stale || !data.ami_connected) return 'Keine aktuellen Telefoniedaten.';
-  if (!data.extensions.some(ext => ext.id === target)) return 'Nebenstelle nicht verfügbar.';
+  if (!phoneReady(data)) return 'Keine aktuellen Telefoniedaten.';
+  if (!data.extensions.some(ext => ext.id === target && ext.dial !== false)) return 'Nebenstelle nicht verfügbar.';
   if (client.extension === target) return 'Eigene Nebenstelle';
   if (dialBusy) return 'Wählauftrag wird gesendet.';
   if (data.calls.some(call => call.extensions.includes(client.extension)) ||
@@ -290,7 +304,7 @@ function extensionAction(button,ext,data) {
   button.type = 'button'; button.dataset.action = 'extension-dial'; button.dataset.extension = ext.id;
   const reason = extensionDialReason(ext.id,data);
   button.disabled = Boolean(reason); button.title = reason || `Nebenstelle ${ext.id} anrufen`;
-  button.setAttribute('aria-label',`Nebenstelle ${ext.id} · ${ext.label} anrufen`);
+  button.setAttribute('aria-label',monitorOnly ? ext.id + ' · ' + ext.label : `Nebenstelle ${ext.id} · ${ext.label} anrufen`);
 }
 async function dialExtension(target) {
   const reason = extensionDialReason(target);
@@ -309,7 +323,7 @@ function updateTransferDialogState() {
   const sameClient = $('client').value === pendingTransfer.clientId, call = boundTransferCall();
   let error = '';
   if (!sameClient) error = 'Der Arbeitsplatz wurde gewechselt. Bitte schließen und das Gespräch am richtigen Arbeitsplatz erneut auswählen.';
-  else if (!call || !transferAllowed(call)) error = latestData?.stale || !latestData?.ami_connected ? 'Telefoniedaten sind nicht aktuell. Vermitteln ist derzeit gesperrt.' : 'Das gebundene Gespräch ist nicht mehr verbunden oder nicht mehr vermittelbar.';
+  else if (!call || !transferAllowed(call)) error = !phoneReady(latestData) ? 'Telefoniedaten sind nicht aktuell. Vermitteln ist derzeit gesperrt.' : 'Das gebundene Gespräch ist nicht mehr verbunden oder nicht mehr vermittelbar.';
   for (const button of $('transfer-form').querySelectorAll('[data-action="transfer-start"]')) button.disabled = transferStartBusy || Boolean(error);
   if (error) showTransferError(error,'validity');
   else if ($('transfer-error').dataset.source === 'validity') showTransferError();
@@ -327,7 +341,7 @@ function openTransfer(callId) {
   $('transfer-call').textContent = `${call.patients?.length === 1 && call.name_status === 'resolved' ? patientName(call.patients[0]) + ' · ' : ''}${call.number || 'Rufnummer unterdrückt'}`;
   $('transfer-extension').replaceChildren(el('option',null,'Nebenstelle auswählen'));
   $('transfer-extension').firstElementChild.value = '';
-  for (const extension of latestData.extensions || []) if (extension.id !== client.extension) { const option = el('option',null,`${extension.id} · ${extension.label}`); option.value = extension.id; $('transfer-extension').append(option); }
+  for (const extension of latestData.extensions || []) if (extension.id !== client.extension && extension.transfer_target !== false) { const option = el('option',null,`${extension.id} · ${extension.label}`); option.value = extension.id; $('transfer-extension').append(option); }
   $('transfer-form').elements.target_type.value = 'internal'; $('transfer-number').value = ''; showTransferError(); updateTransferTarget();
   $('transfer-dialog').showModal(); updateTransferDialogState();
 }
@@ -354,13 +368,13 @@ async function transferAction(requestId,action) {
   if (transferActions.has(requestId)) return;
   const value = knownTransfers.get(requestId), job = value?.job, client = clients.find(item => item.id === $('client').value);
   const allowed = action === 'complete' ? job?.can_complete : job?.can_cancel;
-  if (!job || !client || job.client_id !== client.id || !allowed || latestData?.stale || !latestData?.ami_connected) return;
+  if (!job || !client || job.client_id !== client.id || !allowed || !phoneReady(latestData)) return;
   transferActions.add(requestId); renderTransfers(false);
   const key = JSON.stringify([client.id,job.request_id,action]);
   if (!transferControlIds.has(key)) transferControlIds.set(key,uuid());
-  try { const updated = await api(`/api/v1/transfers/${encodeURIComponent(job.request_id)}/${action}`,{client_id:client.id,request_id:transferControlIds.get(key)}); upsertTransfer(updated); toast(updated.message || transferLabels[updated.phase], ['failed','unknown'].includes(updated.phase)); }
+  try { const updated = await api(`/api/v1/transfers/${encodeURIComponent(job.transfer_id || job.request_id)}/${action}`,{client_id:client.id,request_id:transferControlIds.get(key)}); if (job.transfer_id) { upsertTransfer({...job,can_complete:false,can_cancel:false,phase:updated.phase}); await poll(); } else upsertTransfer(updated); toast(updated.message || transferLabels[updated.phase], ['failed','unknown'].includes(updated.phase)); }
   catch(e) { toast(e.message,true); }
-  finally { transferActions.delete(requestId); renderTransfers(Boolean(latestData?.stale || !latestData?.ami_connected)); }
+  finally { transferActions.delete(requestId); renderTransfers(!phoneReady(latestData)); }
 }
 function outgoingCall(requestId) { return latestData?.outgoing?.find(call => call.request_id === requestId); }
 function removeOutgoing(ids) {
@@ -372,7 +386,7 @@ function removeOutgoing(ids) {
 async function retryOutgoing(requestId) {
   if (dialBusy || outgoingActions.size) return;
   const call = outgoingCall(requestId), client = clients.find(item => item.id === $('client').value);
-  if (!call || !client || latestData.stale || !latestData.ami_connected || call.client_id !== client.id || !call.can_retry || retriedOutgoing.has(requestId) || call.retried_as) return;
+  if (!call || !client || !phoneReady(latestData) || call.client_id !== client.id || !call.can_retry || retriedOutgoing.has(requestId) || call.retried_as) return;
   const key = `${client.id}:${call.request_id}`;
   if (!outgoingRetryIds.has(key)) outgoingRetryIds.set(key,uuid());
   outgoingActions.add(`retry:${requestId}`); dialBusy = true; $('dial').disabled = true; if (latestData) render(latestData);
@@ -421,6 +435,7 @@ function controlFresh(part) { return !controlOffline && part && (part.status ===
 function extensionFresh(ext) { return latestData?.schema_version !== 1 || (!controlOffline && controlAge(ext.state_age_ms) < 10000); }
 const routingReasons = {last_member:'Der letzte Teilnehmer bleibt eingeschaltet.',admin_locked:'Administrativ gesperrt.',not_eligible:'Für diese Nebenstelle nicht freigegeben.',global_disabled:'Fernbedienung administrativ gesperrt.',route_unavailable:'Rufgruppe nicht verfügbar.',not_supported:'Steuerung noch nicht eingerichtet.',state_unknown:'Kein aktueller bestätigter Zustand.'};
 function routingReason(ext,route) {
+  if (monitorOnly) return 'Rufgruppen in der Praxis-App schalten.';
   if (!clients.some(c => c.id === $('client').value)) return 'Zuerst einen Arbeitsplatz wählen.';
   if ([...routingPending.values()].some(j => j.extension === ext.id && j.route === route)) return 'Auftrag offen · Ergebnis wird geprüft.';
   if (!controlFresh(latestData?.routing_control) || typeof ext.routing?.[route] !== 'boolean') return 'Kein aktueller bestätigter Zustand.';
@@ -502,7 +517,7 @@ setInterval(() => {
     const ext = latestData.extensions.find(e => e.id === input.dataset.routingExtension);
     if (ext && !controlFresh(latestData.routing_control)) { input.disabled = true; input.checked = false; input.indeterminate = true; }
   }
-  if (latestData.schema_version === 1 && controlAge(0) >= 10000) render(latestData,false,false);
+  if ((latestData.schema_version === 1 || latestData.call_control_version === 2) && controlAge(0) >= 10000) render(latestData,false,false);
 },500);
 async function poll() {
   if (polling) return;
@@ -541,7 +556,7 @@ async function sendDial(call, closeOnSuccess = false) {
   finally { dialBusy = false; $('dial').disabled = false; if (latestData) render(latestData); }
 }
 async function dial(immediate = false, closeOnSuccess = false) {
-  if (dialBusy || $('dial-dialog').open) return;
+  if (monitorOnly || dialBusy || $('dial-dialog').open) return;
   const number = validDialNumber($('number').value);
   if (!number) { showTools(); toast('Zum Anrufen bitte eine gültige Telefonnummer eingeben.',true); $('number').focus(); return; }
   let client; try { client = selectedClient(); } catch(e) { showTools(); toast(e.message,true); $('client').focus(); return; }
@@ -602,10 +617,27 @@ async function boot() {
     const version = info.version || '…', author = info.author || '…';
     $('footer-version').textContent = `v${version}`; $('compact-footer-version').textContent = `v${version}`; $('footer-author').textContent = author; $('compact-footer-author').textContent = author;
     if (info.version) { $('app-version').textContent = `kienzlefon T2med · Version ${info.version}`; $('app-version').hidden = false; }
-    for (const client of clients) { const option = el('option',null,`${client.label} · ${client.extension}`); option.value = client.id; $('client').append(option); }
+    monitorOnly = info.call_control_version === 2;
+    if (monitorOnly) {
+      clients = [];
+      $('client').closest('.workplace').hidden = true;
+      $('client').disabled = true;
+      $('dial').disabled = $('dial').hidden = true;
+      document.querySelector('[data-action="setup"]').hidden = true;
+      $('menu-toggle').setAttribute('aria-label','Suche und Einstellungen');
+      $('search-title').textContent = 'Patientensuche';
+      $('footer-client').textContent = phoneHint;
+      $('compact-extension').title = 'Nebenstellenübersicht';
+      $('conversations-toggle').hidden = true;
+      $('compact-conversations').hidden = true;
+      await poll();
+      return;
+    }
+    for (const client of clients) { const option = el('option',null,client.label + ' · ' + client.extension); option.value = client.id; $('client').append(option); }
     const chosen = query.get('client_id') || savedClient;
     if (clients.some(c => c.id === chosen)) $('client').value = chosen;
-    rememberClient(); if (!$('client').value) showTools(); poll();
+    rememberClient(); if (!$('client').value) showTools();
+    poll();
     if (query.has('telefon')) {
       $('number').value = query.get('telefon');
       if (query.has('expected_extension') && clients.find(c => c.id === chosen)?.extension !== query.get('expected_extension')) throw new Error('Nebenstelle stimmt nicht mit der lokalen Registrierung überein. Telefonie-App neu konfigurieren.');

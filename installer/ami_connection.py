@@ -58,8 +58,7 @@ def read_connection(path):
         raise HandoffError("ami.secret entspricht nicht dem Kienzlefon-Exportformat.")
     if ami.get("events") != "on":
         raise HandoffError('Die Middleware benötigt ami.events = "on".')
-    # The installer uses these numbers as workplace IDs on first install.
-    # Routing permissions remain separate from the workstation list.
+    # These are optional GDT targets for the standalone AMI monitor.
     extensions = []
     for name in ("click_to_dial", "transfer"):
         section = data.get(name, {})
@@ -71,6 +70,8 @@ def read_connection(path):
         ):
             raise HandoffError(f"{name}.extensions muss eine Liste numerischer Nebenstellen als Text enthalten.")
         extensions.extend(numbers)
+    if "call_control" in data:
+        raise HandoffError("Für diese Anlage einen Control-v2-Dienstzugang einrichten. Kein AMI-Import für App-Telefonie.")
     return {
         "ami": {"host": host, "port": port, "username": username, "secret": secret, "tls": transport == "tls"},
         "extensions": list(dict.fromkeys(extensions)),

@@ -2,6 +2,24 @@
 
 Automatisierte Tests verwenden fiktive Daten sowie lokale AMI-, APS- und FHIR-Testserver. Sie kontaktieren keine Praxisserver, öffnen keine echte Akte und lösen keinen echten Anruf aus.
 
+## Modulschnittstelle 1
+
+`tests/installer/test_module.py` prüft den öffentlichen Einstieg, die lesende Bestandserkennung, Rollen, Voraussetzungen, Prüfsummen und die Reihenfolge der Planschritte. Bei vorhandenem Nachbarprojekt prüft zusätzlich der Originalcode des Universalinstallers Manifest, Status, Argumente und Abschluss. `test_module_flow.py` führt den Bash-Einstieg in einem temporären Dateisystem mit simulierten Linux-Diensten aus. `test_rollback.py` prüft auch einen Abbruch während der Wiederherstellung und den Schutz bereits pausierter Dienste. Die Tests erzeugen kein Auslieferungsarchiv. Der gesonderte Test `test_package.py` ruft den Paketbau auf.
+
+Zur praktischen Abnahme auf einem Linux-Testserver nach jedem Schritt `--status` mit `/var/lib/kienzle/t2med.json` abgleichen. Auch aktive Kanäle mit laufendem Fax, abgebrochene Aktualisierung, pausierten Dienst und einen Rückfall nach fehlerhaftem Start prüfen. Die Praxis-App in einer echten Sitzung am zugeordneten Arbeitsplatz testen. Im bisherigen Modus bei der 300 die Arbeitsplatzkennung überprüfen.
+
+## Freie Telefonwahl ab Fon 3.2
+
+`tests/integration/test_directory32.py` verbindet die echte PHP-Middleware mit dem Fon-HTTP-Dienst und simulierten Gesprächskanälen. Die Tests verwenden temporäre Schlüssel, eine Testdatenbank und Loopback. Sie prüfen die Kopplung ohne GDT, das Einlösen des Codes, Ablehnung und Belegung beim Wechsel, neue und ersetzte Telefone, zwei Benutzer, selektive Rechte, Vermittlungen, GDT und Wiederanbindung.
+
+Für die gemeinsame Abnahme 201 in der App auswählen, nur in Fon die externe 300 ergänzen und in der App auf 300 wechseln. Von 201 intern die 300 und von 300 eine externe Testnummer wählen. Praxisrufnummer, Netzannahme, Abweisung, Rückfrage, Übergabe, Rückfall, parallele Gruppenanrufe, getrennte Benutzer und Wiederanbindung ohne Doppelwahl praktisch prüfen. Ein gesonderter Test mit deaktivierter GDT-Zustellung muss weiterhin Telefonie erlauben.
+
+## Control v2 und Bestandswechsel
+
+Die gemeinsame Testklasse in `tests/integration/test_directory32.py` verwendet die Szenarien aus `test_calls_v2.py` mit dem aktuellen Fon-Quellstand. Sie prüft auch den TLS-Pin, die erneute Verwendung eines vorhandenen Dienstzugangs, die Leseprobe und das Verhalten bei Abbruch oder belegter Anlage. Für den App-Test erweitert der Proxy dieselben Szenarien um authentifizierte Sitzungen.
+
+Die Tests unter `tests/installer` prüfen unter anderem die lokale Mindestversion bei gemeinsamen Neuinstallationen, den getrennten Betrieb und die Rücknahme einer fehlgeschlagenen Umstellung. Die gemeinsame praktische Abnahme bleibt für die Bindung im Praxisnetz oder VPN, reale Brücken, Rufnummernübermittlung und Mobilfunk erforderlich.
+
 ## Automatisierte Prüfung
 
 Voraussetzungen sind PHP 8.2+, Composer-Abhängigkeiten, Python 3.11+ für den Fon-TOML-Import und seine Tests, Go, Node.js und OpenSSL.

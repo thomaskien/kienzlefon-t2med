@@ -2,7 +2,13 @@
 
 [← Projektübersicht](../README.md) · [Installation](INSTALLATION.md) · [FHIR](FHIR.md) · [Desktop-Clients](CLIENTS.md)
 
-## Übersicht und Patientensuche
+## Gemeinsamer Monitor mit Control v2
+
+Die Übersicht zeigt die aktuellen Nebenstellen und die freigegebenen Zähler. Das persönliche Telefon wird in der Praxis-App ausgewählt. Im gemeinsamen Monitor gibt es keine Einrichtung über Arbeitsplatz, IP-Adresse oder URL-Parameter. Dort sind keine persönlichen Gespräche sichtbar. Auch die Auswahl eines GDT-Ziels in T2med ändert das eigene Telefon nicht.
+
+## Eigenständiger AMI-Monitor mit Patientensuche
+
+Die folgenden Funktionen und Weblinks gelten für den eigenständigen Monitor.
 
 Oben den eigenen Arbeitsplatz wählen. Er bestimmt die Nebenstelle für Wahlaufträge und das GDT-Verzeichnis für Aktenaufrufe. Die vollständige Ansicht zeigt Warteschlangen, Gespräche und Nebenstellen.
 

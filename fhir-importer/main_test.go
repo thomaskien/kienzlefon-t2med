@@ -19,12 +19,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kienzlefon/fhir-importer/internal/connect"
 )
 
+var testAPIKey string
+
+func fetchTestPage(ctx context.Context, req connect.Request) ([]byte, error) {
+	return connect.Fetch(ctx, req, testAPIKey, pipeDialContext)
+}
+
 func TestPaginationHeadersAndPatientReduction(t *testing.T) {
-	oldKey := embeddedAPIKey
-	embeddedAPIKey = "test-api-key"
-	t.Cleanup(func() { embeddedAPIKey = oldKey })
+	oldKey := testAPIKey
+	testAPIKey = "test-api-key"
+	t.Cleanup(func() { testAPIKey = oldKey })
 
 	var requests atomic.Int32
 	server := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,9 +87,9 @@ func TestPaginationHeadersAndPatientReduction(t *testing.T) {
 }
 
 func TestCustomCAAndExplicitInsecureTLS(t *testing.T) {
-	oldKey := embeddedAPIKey
-	embeddedAPIKey = "key"
-	t.Cleanup(func() { embeddedAPIKey = oldKey })
+	oldKey := testAPIKey
+	testAPIKey = "key"
+	t.Cleanup(func() { testAPIKey = oldKey })
 	server := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"resourceType":"Bundle","type":"searchset","total":0}`)
 	}))
@@ -240,14 +248,10 @@ func TestHTTPStatusTimeoutMalformedAndOutcome(t *testing.T) {
 		io.WriteString(w, `{}`)
 	}))
 	defer server.Close()
-	u, _ := url.Parse(server.URL + "/Patient")
-	cfg := input{Token: "token", TimeoutSeconds: 1, TLSVerify: boolPointer(false)}
-	client, err := makeClient(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.Timeout = 10 * time.Millisecond
-	if _, err := getPage(context.Background(), client, u, cfg); err == nil || err.Error() != "network" {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	request := connect.Request{BaseURL: server.URL, PageURL: server.URL + "/Patient", Token: "token", TimeoutSeconds: 1, TLSVerify: boolPointer(false)}
+	if _, err := connect.Fetch(ctx, request, "test-key", pipeDialContext); err == nil || err.Error() != "network" {
 		t.Fatalf("timeout not classified as network: %v", err)
 	}
 }
@@ -265,7 +269,7 @@ func TestUnsafeNextFormsAndLimits(t *testing.T) {
 		"/fhir/Patient?one=1;access_token=secret",
 	}
 	for _, next := range bad {
-		if _, err := resolveNext(current, next, base, "/fhir/Patient"); err == nil {
+		if _, err := connect.ResolvePage(current, next, base); err == nil {
 			t.Errorf("unsafe next accepted: %s", next)
 		}
 	}
@@ -279,9 +283,9 @@ func TestUnsafeNextFormsAndLimits(t *testing.T) {
 }
 
 func TestErrorOutputContainsNoSensitiveValues(t *testing.T) {
-	oldKey := embeddedAPIKey
-	embeddedAPIKey = "TOP-SECRET-KEY"
-	t.Cleanup(func() { embeddedAPIKey = oldKey })
+	oldKey := testAPIKey
+	testAPIKey = "TOP-SECRET-KEY"
+	t.Cleanup(func() { testAPIKey = oldKey })
 	server := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"resourceType":"Bundle","type":"searchset","total":1,"entry":[{"resource":{"resourceType":"Patient","id":"bad/id","name":[{"family":"Sensitive Name"}]}}]}`)
 	}))
@@ -298,15 +302,15 @@ func TestErrorOutputContainsNoSensitiveValues(t *testing.T) {
 }
 
 func TestConfigAndMissingEmbeddedKey(t *testing.T) {
-	oldKey := embeddedAPIKey
-	embeddedAPIKey = ""
-	t.Cleanup(func() { embeddedAPIKey = oldKey })
+	oldKey := testAPIKey
+	testAPIKey = ""
+	t.Cleanup(func() { testAPIKey = oldKey })
 	var out bytes.Buffer
-	err := run(strings.NewReader(`{"base_url":"https://example.test","token":"token","context_id":"ctx","tls_verify":true,"timeout_seconds":1,"max_pages":1,"max_patients":1}`), &out)
+	err := run(strings.NewReader(`{"base_url":"https://example.test","token":"token","context_id":"ctx","tls_verify":true,"timeout_seconds":1,"max_pages":1,"max_patients":1}`), &out, fetchTestPage)
 	if err == nil || lastLine(t, out.String()).Code != "config" {
 		t.Fatalf("missing embedded key accepted: %v %s", err, out.String())
 	}
-	embeddedAPIKey = "key"
+	testAPIKey = "key"
 	for _, input := range []string{
 		`{}`,
 		`{"base_url":"http://example.test","token":"t","context_id":"c"}`,
@@ -316,7 +320,7 @@ func TestConfigAndMissingEmbeddedKey(t *testing.T) {
 		`{"base_url":"https://example.test","token":"t","context_id":"c"} {}`,
 	} {
 		out.Reset()
-		if err := run(strings.NewReader(input), &out); err == nil || lastLine(t, out.String()).Code != "config" {
+		if err := run(strings.NewReader(input), &out, fetchTestPage); err == nil || lastLine(t, out.String()).Code != "config" {
 			t.Errorf("invalid config accepted: %s => %v %s", input, err, out.String())
 		}
 	}
@@ -331,9 +335,9 @@ func runServerBundle(t *testing.T, body string) string {
 
 func runAgainst(t *testing.T, base string, verify bool, caFile, token, contextID string, maxPages, maxPatients int) string {
 	t.Helper()
-	oldKey := embeddedAPIKey
-	embeddedAPIKey = "test-key"
-	t.Cleanup(func() { embeddedAPIKey = oldKey })
+	oldKey := testAPIKey
+	testAPIKey = "test-key"
+	t.Cleanup(func() { testAPIKey = oldKey })
 	out, _ := runJSON(base, verify, caFile, token, contextID, maxPages, maxPatients)
 	return out
 }
@@ -345,7 +349,7 @@ func runJSON(base string, verify bool, caFile, token, contextID string, maxPages
 	}
 	data, _ := json.Marshal(request)
 	var out bytes.Buffer
-	err := run(bytes.NewReader(data), &out)
+	err := run(bytes.NewReader(data), &out, fetchTestPage)
 	return out.String(), err
 }
 
@@ -398,7 +402,7 @@ func newTLSServer(t *testing.T, handler http.Handler) *httptest.Server {
 	address := pipeAddr("example.com:" + strconv.FormatUint(uint64(40000+pipePort.Add(1)), 10))
 	listener := &pipeListener{address: address, accept: make(chan net.Conn), done: make(chan struct{})}
 	pipeServers.Store(address.String(), listener)
-	testDialContext = pipeDialContext
+
 	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
 	server.StartTLS()
 	return server

@@ -22,6 +22,12 @@ final class RoutingJournal
             if ($path!==':memory:' && !chmod($path,0600)) throw new ControlError('state_unavailable');
             if ($appId===0) $this->db->exec('PRAGMA application_id=1262899794');
             $this->db->exec('PRAGMA busy_timeout=25; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS routing_requests (id TEXT PRIMARY KEY, command TEXT NOT NULL, job TEXT NOT NULL, terminal INTEGER NOT NULL, updated REAL NOT NULL)');
+            $this->db->exec('CREATE TABLE IF NOT EXISTS call_requests (
+                pbx TEXT, id TEXT, client TEXT, extension TEXT, operation TEXT, signature TEXT,
+                result TEXT, created INTEGER, done INTEGER DEFAULT 0, PRIMARY KEY(pbx,id))');
+            $this->db->exec('CREATE TABLE IF NOT EXISTS phone_selections (
+                owner TEXT PRIMARY KEY, selection TEXT NOT NULL, session TEXT NOT NULL,
+                extension TEXT NOT NULL, instance TEXT NOT NULL)');
             $this->db->exec('BEGIN IMMEDIATE');
             try {
                 if (!in_array('paired_pbx', $this->db->query('PRAGMA table_info(routing_requests)')->fetchAll(\PDO::FETCH_COLUMN, 1), true)) {
@@ -38,6 +44,31 @@ final class RoutingJournal
     {
         $q=$this->db->prepare('SELECT command,job,paired_pbx FROM routing_requests WHERE id=?'); $q->execute([$id]); $r=$q->fetch(\PDO::FETCH_ASSOC);
         return $r ? ['paired_pbx'=>$r['paired_pbx'],'command'=>json_decode($r['command'],true,32,JSON_THROW_ON_ERROR),'job'=>json_decode($r['job'],true,32,JSON_THROW_ON_ERROR)] : null;
+    }
+
+    public function selection(string $owner): ?array
+    {
+        $q = $this->db->prepare('SELECT selection,session,extension,instance FROM phone_selections WHERE owner=?');
+        $q->execute([$owner]);
+        return $q->fetch(\PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /** A slow PBX probe cannot overwrite a more recent selection or logout. */
+    public function selectPhone(string $owner, ?string $previous, string $key, string $session, string $extension, string $instance): void
+    {
+        if ($previous === null) {
+            $q = $this->db->prepare('INSERT OR IGNORE INTO phone_selections (selection,session,extension,instance,owner) VALUES(?,?,?,?,?)');
+            $q->execute([$key,$session,$extension,$instance,$owner]);
+        } else {
+            $q = $this->db->prepare('UPDATE phone_selections SET selection=?,session=?,extension=?,instance=? WHERE owner=? AND selection=?');
+            $q->execute([$key,$session,$extension,$instance,$owner,$previous]);
+        }
+        if (!$q->rowCount()) throw new ControlError('selection_changed');
+    }
+
+    public function forgetPhone(string $owner, string $key): void
+    {
+        $this->db->prepare('DELETE FROM phone_selections WHERE owner=? AND selection=?')->execute([$owner,$key]);
     }
     public function insert(array $command,array $job,float $now,?string $pairedPbx=null): void
     {
@@ -57,6 +88,35 @@ final class RoutingJournal
     public function prune(float $now): void
     {
         $q=$this->db->prepare('DELETE FROM routing_requests WHERE terminal=1 AND updated<?'); $q->execute([$now-604800]);
+        $this->db->prepare('DELETE FROM call_requests WHERE created<?')->execute([$now-604800]);
+    }
+    /** Keep identifiers and a keyed fingerprint only. Never persist phone numbers or replay a POST. */
+    public function reserveCall(string $pbx, string $client, string $extension, string $id, string $operation, string $signature): ?array
+    {
+        $q = $this->db->prepare('INSERT OR IGNORE INTO call_requests (pbx,id,client,extension,operation,signature,created) VALUES(?,?,?,?,?,?,?)');
+        $q->execute([$pbx,$id,$client,$extension,$operation,$signature,time()]);
+        if ($q->rowCount()) return null;
+        $q = $this->db->prepare('SELECT * FROM call_requests WHERE pbx=? AND id=?');
+        $q->execute([$pbx,$id]);
+        $row = $q->fetch(\PDO::FETCH_ASSOC);
+        if (!$row || $row['client'] !== $client || $row['extension'] !== $extension || !hash_equals($row['signature'], $signature)) {
+            throw new ControlError('request_id_conflict');
+        }
+        return $row['result'] === null ? [] : json_decode($row['result'], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    public function recordCall(string $pbx, string $id, array $result, bool $done): void
+    {
+        $q = $this->db->prepare('UPDATE call_requests SET result=?, done=? WHERE pbx=? AND id=? AND done=0');
+        $q->execute([json_encode($result, JSON_THROW_ON_ERROR),(int)$done,$pbx,$id]);
+    }
+
+    public function openCalls(string $pbx, string $client, string $extension): array
+    {
+        $q = $this->db->prepare('SELECT id, operation, result, created FROM call_requests
+            WHERE pbx=? AND client=? AND extension=? AND done=0 ORDER BY created DESC LIMIT 50');
+        $q->execute([$pbx,$client,$extension]);
+        return $q->fetchAll(\PDO::FETCH_ASSOC);
     }
     public static function terminal(array $job): bool { return in_array($job['state'],['applied','rejected','expired'],true); }
 }

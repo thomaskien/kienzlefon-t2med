@@ -18,7 +18,7 @@ const fixture = () => ({generated_at:new Date().toISOString(),ami_connected:true
       const req = route.request(), url = new URL(req.url());
       if (url.pathname.startsWith('/api/')) {
         if (req.method() === 'POST') state.posts.push({path:url.pathname,body:req.postDataJSON()});
-        if (url.pathname === '/api/v1/bootstrap') return route.fulfill({json:{token:'demo-token',demo:true,version:'1.3.6',author:'Dr. Thomas Kienzle',clients:state.clients}});
+        if (url.pathname === '/api/v1/bootstrap') return route.fulfill({json:{token:'demo-token',demo:true,version:'1.3.6',author:'Dr. Thomas Kienzle',clients:state.clients,call_control_version:state.data.call_control_version}});
         if (url.pathname === '/api/v1/telephony') return state.offline ? route.abort() : route.fulfill({json:state.data});
         if (url.pathname === '/api/v1/patients/search') {
           const body=req.postDataJSON(), result=typeof state.patientSearch === 'function' ? state.patientSearch(body) : state.patientSearch;
@@ -57,6 +57,10 @@ const fixture = () => ({generated_at:new Date().toISOString(),ami_connected:true
         }
         const transferAction=url.pathname.match(/^\/api\/v1\/transfers\/([^/]+)\/(complete|cancel)$/);
         if (transferAction) {
+          if (state.data.call_control_version === 2) {
+            state.data.transfers = [];
+            return route.fulfill({status:202,json:{state:'accepted',phase:'requested',request_id:req.postDataJSON().request_id}});
+          }
           const job=state.data.transfers.find(item=>item.request_id===transferAction[1]), updated={...job,phase:transferAction[2] === 'complete' ? 'completing' : 'cancelling',message:transferAction[2] === 'complete' ? 'Abschluss angefordert' : 'Rückkehr angefordert',can_cancel:false,can_complete:false};
           state.data.transfers=state.data.transfers.map(item=>item.request_id===updated.request_id ? updated : item); return route.fulfill({status:202,json:updated});
         }
@@ -69,6 +73,23 @@ const fixture = () => ({generated_at:new Date().toISOString(),ami_connected:true
     try { await fn({page,state,go,context}); assert.deepEqual(state.errors,[]); passed++; console.log('OK '+name); } finally { await context.close(); }
   }
   try {
+    await run('Control v2 monitor needs no workplace and shows extensions without call controls',async ({page,state,go}) => {
+      await page.setViewportSize({width:540,height:640});
+      state.clients = [];
+      Object.assign(state.data,{call_control_version:2,available:true,ami_connected:false,calls:[],
+        extensions:[{id:'300',label:'Hausbesuch',state:'busy'},{id:'201',label:'Empfang',state:'idle'}]});
+      await go('/?view=compact&client_id=laptop&telefon=300&sofort=1');
+      assert.ok(!await page.locator('body').evaluate(el=>el.classList.contains('tools-open')));
+      assert.match(await page.locator('#compact-own').innerText(),/Praxis-App/);
+      assert.ok(!await page.locator('#compact-offline').isVisible());
+      await page.locator('#menu-toggle').click();
+      for (const id of ['#client','#dial','[data-action="setup"]']) assert.ok(!await page.locator(id).isVisible());
+      assert.equal(state.posts.length,0);
+      assert.equal(await page.locator('#extensions [data-extension="300"]').isDisabled(),true);
+      assert.match(await page.locator('#extensions').textContent(),/Hausbesuch/);
+      assert.match(await page.locator('#extensions').textContent(),/BELEGT/);
+      assert.doesNotMatch(await page.locator('body').innerText(),/kein eigenes Telefon|Arbeitsplatz wählen/);
+    });
     for (const id of ['201','0','001']) await run(`Numeric client ${id}: selection, reload, GDT and dialing keep string ID`,async ({page,state,go}) => {
       state.clients=[{id:'1',label:'Anderer Arbeitsplatz',extension:'202'},{id,label:'Numerischer Arbeitsplatz',extension:'201'}];
       await go('/?view=compact&client_id='+id);
