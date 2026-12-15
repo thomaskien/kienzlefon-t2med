@@ -79,7 +79,7 @@ test('Control: future response properties are discarded, never exposed',function
     $reply=['request'=>null,'error'=>(new ControlError('request_not_found'))->payload()];eq(Contract::project('CommandResponse',$reply),$reply);
 });
 
-test('Practice inbox and GDT remain separate without a Control v2 phone',function(){
+test('Practice lookup works without phone but legacy GDT header cannot open a record',function(){
     [$dir,$c]=controlEnv();
     $base=$dir.'/app.token';
     $c['app_access']=array_replace($c['app_access'],['enabled'=>true,'token_file'=>$base,'allowed_clients'=>[],'allowed_networks'=>['127.0.0.1/32']]);
@@ -103,12 +103,14 @@ test('Practice inbox and GDT remain separate without a Control v2 phone',functio
         eq(array_column($matches['treffer'],'patientennummer'),[90002,90003]);
         eq($matches['treffer'][0]['geburtsdatum'],'1977-08-03');
         eq($req('patient','workplace',$phone+['patient_number'=>90001,'request_id'=>$uuid()])[0],400);
-        eq($req('patient','workplace',$phone+['patient_number'=>90003,'request_id'=>$uuid()])[0],200);
+        eq($req('patient','workplace',$phone+['patient_number'=>90003,'request_id'=>$uuid()])[0],400);
         eq($matches['namensfelder'],true);
         $caps=$req('capabilities','workplace',['abfrage'=>'telefonie'])[1];
         eq($caps['phone_selection'],'directory');
         eq($caps['desk_available'],false);
-        eq($caps['gdt_available'],true);
+        eq($caps['gdt_mode'],'selected_extension');
+        eq($caps['gdt_available'],false);
+        eq($caps['gdt_reason_code'],'gdt_unassigned');
         foreach (['desk','dial','transfer','cancel','complete','select-phone'] as $action) {
             eq($req($action,'workplace',$seat+$phone)[0],503);
         }

@@ -155,15 +155,43 @@ final class Runtime
         if (isset($this->lookups[$id])) $this->lookups[$id]['promise'] = $promise;
         return $promise;
     }
+    /** The standalone monitor retains its configured clients and directories. */
     public function openPatient(array $input): array
     {
-        $client = $this->client($input['client_id'] ?? '');
+        $this->client($input['client_id'] ?? '');
         $request = self::requestId($input['request_id'] ?? '');
         $lookupId = $input['lookup_id'] ?? '';
         $number = $input['patient_number'] ?? null;
         if (!is_string($lookupId) || !is_int($number)) throw new \InvalidArgumentException('Ungültige Patientenauswahl.');
-        $key = $input['client_id'] . ':' . $request;
-        $signature = $lookupId . ':' . $number;
+        $client = $input['client_id'];
+        return $this->publishPatient($lookupId,$number,$client.':'.$request,$lookupId.':'.$number,
+            fn()=>$this->gdt->write($client,$number)) + ['client_id'=>$client,'request_id'=>$request];
+    }
+
+    /** The App can request a record, but only the confirmed personal desk supplies its destination. */
+    public function openSelectedPatient(string $owner, string $selection, array $input): PromiseInterface
+    {
+        $phones = $this->phones ?? throw new ControlError('gdt_unassigned');
+        $extension = $input['extension'];
+        $phones->desk($owner,$selection,$extension);
+        return $this->lookup($input['number'])->then(function ($result) use ($phones,$owner,$selection,$extension,$input) {
+            if (!in_array($result['status'], ['resolved','ambiguous','not_found'],true)) throw new ControlError('state_unavailable');
+            $desk = $phones->desk($owner,$selection,$extension);
+            return $desk->confirmExtension()->then(function ($confirmed) use ($phones,$owner,$selection,$input,$result,$desk) {
+                // Both the patient lookup and the state read can race a switch, release or reconnect.
+                if ($phones->desk($owner,$selection,$confirmed) !== $desk) throw new ControlError('selection_changed');
+                $number = $input['patient_number'];
+                $request = $input['request_id'];
+                $key = '@'.$owner.':'.$request;
+                $signature = hash('sha256',$selection.':'.$confirmed.':'.$result['number'].':'.$number);
+                return $this->publishPatient($result['lookup_id'],$number,$key,$signature,
+                    fn()=>$this->gdt->writeExtension($confirmed,$number)) + ['request_id'=>$request,'gdt_extension'=>$confirmed];
+            });
+        });
+    }
+
+    private function publishPatient(string $lookupId, int $number, string $key, string $signature, \Closure $write): array
+    {
         if (isset($this->gdtRequests[$key])) {
             if ($this->gdtRequests[$key]['signature'] !== $signature) throw new \InvalidArgumentException('Vorgangs-ID wurde bereits anders verwendet.');
             return $this->gdtRequests[$key]['result'];
@@ -173,9 +201,7 @@ final class Runtime
         $matches = array_values(array_filter($lookup['result']['patients'], fn($p) => $p['patient_number'] === $number));
         if (count($matches) !== 1) throw new \InvalidArgumentException('Patient ist in dieser Suche nicht eindeutig auswählbar.');
         if (count($this->gdtRequests) >= 4096) throw new \RuntimeException('Zu viele Aktenaufrufe. Bitte kurz warten.');
-        $result = $this->demo ? ['status'=>'demo','message'=>'Demo: Aktenaufruf simuliert, keine Datei geschrieben.'] : $this->gdt->write($input['client_id'], $number);
-        $result['client_id'] = $input['client_id'];
-        $result['request_id'] = $request;
+        $result = $this->demo ? ['status'=>'demo','message'=>'Demo: Aktenaufruf simuliert, keine Datei geschrieben.'] : $write();
         $this->gdtRequests[$key] = ['signature'=>$signature,'result'=>$result,'expires'=>microtime(true) + 600];
         return $result;
     }

@@ -4,6 +4,16 @@
 
 FHIR ist die Standardquelle. APS wird nur verwendet, wenn `patients.provider = "aps"` ausdrücklich gesetzt ist; es gibt keinen automatischen Rückfall.
 
+## Update auf 1.8.3
+
+Das [Paket mit Prüfsumme](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.3) im Universalinstaller auswählen oder im entpackten Verzeichnis `t2med` den Befehl `sudo bash installer/install.sh --update` ausführen. Die bestehende Control-v2-Kopplung und die GDT-Ziele des eigenständigen Monitors bleiben erhalten. Von 1.8.2 ist das Update direkt möglich.
+
+Für den **Aktenaufruf aus der Praxis-App** die Middleware und eine App mit Unterstützung für [`selected_extension`](TELEFONIE-3.2-APP.md#aktenaufruf-mit-der-gewählten-nebenstelle) zusammen aktualisieren. Die App 3.9.9 unterstützt diesen Modus noch nicht. Eine separate GDT-Zuordnung in der App oder im Middleware-Installer entfällt.
+
+1. In der Praxis-App das eigene Telefon wählen, zum Beispiel 300.
+2. Einen passenden Patiententreffer anklicken. Erst jetzt legt die Middleware bei Bedarf den Unterordner `300` im GDT-Stammordner an und schreibt `AUFRUFi.gdt`.
+3. In T2med prüfen, dass das GDT-Gerät am betreffenden Rechner diesen Unterordner überwacht. Bei einem Telefonwechsel ändert sich das Ziel für den nächsten Aktenaufruf.
+
 ## Update auf 1.8.2
 
 **Die Middleware lässt sich direkt von 1.5.8 oder 1.8.1 aktualisieren.** [Paket und Prüfsumme für 1.8.2](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.2) herunterladen und im Universalinstaller auswählen. Beim direkten Aufruf im entpackten Verzeichnis `t2med` den Befehl `sudo bash installer/install.sh --update` verwenden. Die bestehende Control-v2-Kopplung und die GDT-Ziele bleiben erhalten.
@@ -32,7 +42,7 @@ Bei alten Telefonzuordnungen zuerst Fon und anschließend die Middleware auf den
 
 Zur Diagnose zeigt `GET /control/v2/connection` den Stand der Umstellung. Bei `phone_access.mode = "legacy"` steht der Wechsel noch aus.
 
-GDT-Ziele dürfen weiter benannte Kennungen besitzen. Für die Zustellung zählt die am Rechner in T2med gewählte Nebenstelle. Bei fehlender oder mehrdeutiger Zuordnung bleibt nur der Aktenaufruf gesperrt.
+Beim [App-Aktenaufruf im Modus `selected_extension`](TELEFONIE-3.2-APP.md#aktenaufruf-mit-der-gewählten-nebenstelle) genügt das persönlich gewählte Telefon. Das GDT-Menü des Installers kann dafür leer bleiben. Der eigenständige Monitor verwendet weiter seine konfigurierten Ziele.
 
 **Vorhandene Socket- oder AMI-Kopplung**
 Einen eigenen Control-v2-Zugang mit Einmalcode vorbereiten und die neue Betriebsart auswählen. Den Altzugang wie unten beschrieben erst nach erfolgreicher Übernahme gesondert in Fon stilllegen.
@@ -123,13 +133,13 @@ Bei einem Fehler stellt der Installer den bisherigen Programmstand, die gesicher
 Ein Aufrufer kann die T2med-Middleware auf dem Fon-Server oder auf einem separaten Linux-Rechner einrichten. Ein Release- und ein unveröffentlichter Entwicklungsstand verwenden denselben lokalen Quellbaum. Das Paket auf macOS oder Linux im Wurzelverzeichnis des gewünschten Stands bauen. Das Ausgabeverzeichnis muss existieren.
 
 ```sh
-bash scripts/pack.sh --output /absoluter/pfad/t2med-1.8.2.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/t2med-1.8.3.tar.gz
 ```
 
 Die Dateiliste in `installer/package-files.sh` bestimmt den Paketinhalt. Neue Programmdateien dort ergänzen. Der Bau übernimmt den aktuellen Dateiinhalt einschließlich uncommitteter Änderungen. Der Kombi-Installer erwartet in `libexec/SHA256SUMS` ausschließlich die beiden Importer. Der Paketbau und der Middleware-Installer prüfen zusätzlich beide Connect-Programme gegen `libexec/SHA256SUMS.connect`. Auf dem Zielrechner in ein neues Verzeichnis entpacken und den Inhalt prüfen.
 
 ```sh
-tar -xzf /absoluter/pfad/t2med-1.8.2.tar.gz
+tar -xzf /absoluter/pfad/t2med-1.8.3.tar.gz
 cd t2med
 bash installer/install.sh --dry-run
 ```
@@ -212,7 +222,7 @@ Dann muss jedes Client-Unterverzeichnis extern bereitstehen; SMB-Gäste müssen 
 
 `gdtId`/Absender ist `AUFRUF`, der T2med-Absender/Empfänger `T2MED_PX`, die Importdatei `AUFRUFi.gdt`. Die Middleware schreibt nur eine echte Patientennummer in den GDT-Satz; eine FHIR-ID wird nicht ersatzweise verwendet. Ein neuer Aufruf ersetzt eine noch nicht importierte Datei desselben Arbeitsplatzes atomar.
 
-Für GDT zählen die in T2med gewählte Nebenstelle und ihr eindeutiges Verzeichnis. Führende Nullen bleiben erhalten. Die persönliche Wahl eines anderen Telefons in der Praxis-App ändert das GDT-Ziel nicht.
+Bei `gdt_mode="selected_extension"` bestimmt das in der Praxis-App gewählte Telefon den Unterordner. Die Middleware legt ihn beim ersten gültigen Aktenaufruf an. Bei 201 ist das `201/AUFRUFi.gdt`, bei der externen 300 ist es `300/AUFRUFi.gdt`. Führende Nullen bleiben erhalten. T2med muss das passende Verzeichnis überwachen. Die App ändert die Einstellungen in T2med nicht. Im eigenständigen Anrufmonitor gelten weiterhin die konfigurierten Verzeichnisse.
 
 ## Telefonie-App und Netzwerk
 

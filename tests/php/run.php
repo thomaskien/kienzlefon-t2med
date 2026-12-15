@@ -38,6 +38,71 @@ test('GDT atomar ersetzen und Arbeitsplätze trennen', function () {
  try { eq($writer->write('one',90001)['status'],'sent');$writer->write('two',90003);eq($writer->write('one',90002)['status'],'sent');eq(file_get_contents($root.'/one/AUFRUFi.gdt'),Gdt::record(90002));eq(file_get_contents($root.'/two/AUFRUFi.gdt'),Gdt::record(90003));eq(fileperms($root.'/one/AUFRUFi.gdt')&0777,0660);eq(glob($root.'/one/.kienzlefon-*'),[]);rejects(fn()=>$writer->write('../x',90001)); }
  finally { foreach(['one','two'] as $f){@unlink($root.'/'.$f.'/AUFRUFi.gdt');rmdir($root.'/'.$f);}rmdir($root); }
 });
+test('App-GDT erstellt nur eine gültige nummerierte Ebene und ersetzt die Importdatei atomar', function () {
+    $root = sys_get_temp_dir().'/kf-extension-'.bin2hex(random_bytes(5));
+    mkdir($root);
+    $gdt = array_replace(config()['gdt'],['root'=>$root,'filename'=>'TEST.gdt']);
+    $writer = new Gdt($gdt,[]);
+    $file = $root.'/001/TEST.gdt';
+    try {
+        foreach (['','a','../3','/3','3/4','3\\4','1234567890123',"300\n"] as $bad) rejects(fn()=>$writer->writeExtension($bad,123));
+        rejects(fn()=>$writer->writeExtension('001',0));
+        rejects(fn()=>(new Gdt(array_replace($gdt,['filename'=>'../bad.gdt']),[]))->writeExtension('001',123));
+        eq(scandir($root),['.','..']);
+        $mask = umask(0077);
+        try {
+            eq($writer->writeExtension('001',123)['status'],'sent');
+            eq(umask(),0077);
+        } finally { umask($mask); }
+        eq(fileperms(dirname($file)) & 0777,0770);
+        eq(fileperms($file) & 0777,0660);
+        $old = fopen($file,'rb');
+        try {
+            $writer->writeExtension('001',456);
+            eq(stream_get_contents($old),Gdt::record(123));
+            eq(file_get_contents($file),Gdt::record(456));
+        } finally { fclose($old); }
+        eq(scandir(dirname($file)),['.','..','TEST.gdt']);
+    } finally { @unlink($file); @rmdir(dirname($file)); rmdir($root); }
+});
+
+test('App-GDT sperrt Links, Dateien anstelle von Ordnern und fehlende Stammordner', function () {
+    $root = sys_get_temp_dir().'/kf-gdt-'.bin2hex(random_bytes(5));
+    mkdir($root);
+    $gdt = array_replace(config()['gdt'],['root'=>$root]);
+    $writer = new Gdt($gdt,[]);
+    $folder = $root.'/300';
+    $file = $folder.'/AUFRUFi.gdt';
+    $other = $root.'/existing';
+    $keep = $other.'/record';
+    mkdir($other);
+    file_put_contents($keep,'unchanged');
+    try {
+        symlink($other,$folder);
+        rejects(fn()=>$writer->writeExtension('300',123));
+        rejects(fn()=>(new Gdt(array_replace($gdt,['root'=>$folder]),[]))->writeExtension('201',123));
+        eq(scandir($other),['.','..','record']);
+        unlink($folder);
+        symlink($root.'/missing',$folder);
+        rejects(fn()=>$writer->writeExtension('300',123));
+        unlink($folder);
+        file_put_contents($folder,'not a directory');
+        rejects(fn()=>$writer->writeExtension('300',123));
+        unlink($folder);
+        mkdir($folder);
+        symlink($keep,$file);
+        rejects(fn()=>$writer->writeExtension('300',123));
+        eq(is_link($file),true);
+        unlink($file);
+        link($keep,$file);
+        rejects(fn()=>$writer->writeExtension('300',123));
+        eq(file_get_contents($keep),'unchanged');
+        eq(glob($folder.'/.kienzlefon-*'),[]);
+        rejects(fn()=>(new Gdt(array_replace($gdt,['root'=>$root.'/missing']),[]))->writeExtension('201',123));
+        eq(file_exists($root.'/missing'),false);
+    } finally { @unlink($file); @unlink($folder); @rmdir($folder); unlink($keep); rmdir($other); rmdir($root); }
+});
+
 test('GDT ersetzt Symlink ohne dessen Ziel zu verändern und räumt temporäre Dateien auf', function () {
  $root=sys_get_temp_dir().'/kf-test-'.bin2hex(random_bytes(5));mkdir($root);mkdir($root.'/one');$external=$root.'/external.gdt';file_put_contents($external,'extern');$target=$root.'/one/AUFRUFi.gdt';symlink($external,$target);$c=config();$c['gdt']['root']=$root;$writer=new Gdt($c['gdt'],['one'=>['directory'=>'one']]);
  try { eq($writer->write('one',90004)['status'],'sent');eq(is_link($target),false);eq(file_get_contents($target),Gdt::record(90004));eq(file_get_contents($external),'extern');eq(glob($root.'/one/.kienzlefon-*'),[]); }

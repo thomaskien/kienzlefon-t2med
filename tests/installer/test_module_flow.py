@@ -110,7 +110,7 @@ esac
 
     def status(self, app):
         actual = json.loads(self.invoke("--status"))
-        self.assertEqual(actual["version"], "1.8.2")
+        self.assertEqual(actual["version"], "1.8.3")
         self.assertEqual(actual["funktionen"], {"middleware": True, "app_anbindung": app})
         self.assertEqual(actual, json.loads((self.state / "t2med.json").read_bytes()))
         return actual
@@ -287,7 +287,7 @@ esac
         plan = self.fs / "plan.json"
         self.env["KIENZLE_PLAN"] = str(plan)
         data = {"installer":"1.13","standort":"praxis","registriert":["kienzlefon-app"],
-                "bestand":{"kienzlefon-app":app},"schritte":[{"modul":"t2med","version":"1.8.2","aktion":"installieren"}]}
+                "bestand":{"kienzlefon-app":app},"schritte":[{"modul":"t2med","version":"1.8.3","aktion":"installieren"}]}
         plan.write_text(json.dumps(data))
         self.invoke("--pruefen")
         self.assertFalse(self.config.exists())

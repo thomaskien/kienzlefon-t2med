@@ -12,7 +12,6 @@ Der App-Server authentifiziert seine Benutzer und prüft bei Änderungen den CSR
 | `X-Kienzlefon-Pbx-Id` | Fest konfigurierte Anlagenkennung |
 | `X-Kienzlefon-User` | 64 kleine Hexzeichen, z. B. HMAC-SHA-256 über die feste Anlagenkennung und eindeutige authentifizierte Konto-ID mit einem privaten Schlüssel des Proxys |
 | `X-Kienzlefon-Selection` | Vom Proxy geschützter Wert aus der bestätigten Wahl. Nur bei Zugriffen auf die aktuelle Wahl mitgeben. |
-| `X-Kienzlefon-GDT-Extension` | Optional. Die über T2med am jeweiligen Rechner gewählte Nebenstelle. Nur für GDT. |
 
 Benutzerkennung und Auswahl gehören weder in URLs noch in Browserantworten oder Logs. Die Middleware generiert die eigene Fon-Sitzung selbst. Fon-Sitzung, Instanzkennung, Revision und Anlagenzugang werden dem App-Proxy für die Telefonsteuerung nicht übergeben. Zwischen Rechnern ein geschütztes Netz oder VPN verwenden.
 
@@ -33,7 +32,7 @@ Beispiel einer erfolgreichen Wahl. Der Wert von `selection` ist hier ein Platzha
   "permissions": ["dial", "read", "transfer"],
   "directory_available": true, "extension": "300", "phone_bound": true,
   "desk_available": true, "reason_code": null,
-  "gdt_available": false, "gdt_reason_code": "gdt_unassigned",
+  "gdt_mode": "selected_extension", "gdt_available": true, "gdt_reason_code": null,
   "selection": "<nur im Proxy speichern>"
 }
 ```
@@ -47,12 +46,26 @@ Die Antwort von `capabilities` enthält dieselben Statusfelder ohne `selection`.
 | `transfer` | Wie Wahl, dazu `call_id`, `mode` gleich `blind` oder `attended` |
 | `complete`, `cancel` | `extension`, neue `request_id`, ursprüngliche `transfer_id` |
 | `request` | `extension`, bisherige `request_id` |
-| `patient` | `number`, `patient_number` als Ganzzahl, `request_id`. PBX, Benutzer und GDT-Header genügen. |
+| `patient` | `extension` aus der geschützten Telefonwahl, `number` des Gesprächspartners, `patient_number` als Ganzzahl und `request_id` als kleine UUIDv4. Dieselben Header wie bei `desk` verwenden. |
 | `lookup` | Bisherige Patientensuche mit eigenem `.lookup`-Bearer bleibt erhalten. |
 
 In diesen Telefonaufträgen entfallen `client_id`, `source_extension` und `X-Kienzlefon-Workplace`. Von 201 zur 300 gelten `extension="201"`, `target_type="internal"`, `target="300"`. Für einen externen Ruf vom Hausbesuch gilt `extension="300"` mit `target_type="external"` und der gewünschten Zielnummer. Ein bewusst extern eingegebenes Mobilziel bleibt eine externe Wahl. Die App ermittelt keine privaten Weiterleitungsziele.
 
 Die Middleware antwortet bei bestätigtem Auftrag mit HTTP 200 und dem projizierten Auftrag einschließlich `extension`, `request_id`, `state`, `call_id` und ggf. `transfer_id`. Eine kleine UUIDv4 pro Auftrag verwenden. Bei Timeout oder `unknown` immer dieselbe ID über `request` abfragen. Keine automatische neue Wahl. `desk` enthält die aktuelle Nummer, `available`, `extensions[].id` mit genau einem passenden `own_phone`, Gespräche mit `allowed_actions`, Ereignisse, `outgoing`, `requests` und `transfers`. Bei Vermittlungen heißt die Quelle `transfer.extension`. Bei Ereignissen bezeichnet `extension` den jeweiligen Gesprächsabschnitt. Die App unterscheidet `accepted`, `connected`, `transferred` und `target_connected`.
+
+## Aktenaufruf mit der gewählten Nebenstelle
+
+Ab Middleware 1.8.3 kennzeichnet `gdt_mode: "selected_extension"` in `capabilities`, `select-phone` und `release-phone` die Unterstützung für diesen Aktenaufruf. Der App-Proxy darf den neuen Aufruf erst mit bestätigtem Modus, passender Wahl und `gdt_available: true` verwenden. Fehlt die Bestätigung, den Namensklick sperren. Keine alternative Zielangabe verwenden.
+
+Der Proxy verwendet den Telefonie-Dienstzugang sowie `X-Kienzlefon-Pbx-Id`, `X-Kienzlefon-User` und `X-Kienzlefon-Selection`. Er übernimmt die Nummer aus der serverseitigen Auswahl und prüft vor dem Absenden, dass die Browseransicht noch dazu gehört. Bei einem Telefonwechsel einen alten Aktenaufruf verwerfen. Ein Beispiel für `POST /api/v1/practice/patient` mit Testdaten folgt.
+
+```json
+{"extension":"300","number":"0233198877","patient_number":123,"request_id":"35017769-621f-4d86-86a6-5858979a0ff0"}
+```
+
+Die Middleware prüft den Patiententreffer, die aktuelle Fon-Instanz und die persönliche Auswahl erneut. Erst dann legt sie bei Bedarf den Unterordner `300` im konfigurierten GDT-Stammordner an und veröffentlicht die Importdatei atomar. Führende Nullen bleiben erhalten. Weder `clients` noch `X-Kienzlefon-GDT-Extension` werden als Ziel verwendet. Der alte GDT-Header und zusätzliche Pfadfelder führen bei `patient` zu HTTP 400.
+
+Bei HTTP 200 muss `status` gleich `sent` sein. `request_id` und `gdt_extension` müssen mit dem Auftrag übereinstimmen. Dies bestätigt die Dateiübergabe. Ob T2med die Akte öffnet, hängt vom überwachten Importordner ab. Die Telefonabwahl setzt `gdt_available` auf `false` und `gdt_reason_code` auf `gdt_unassigned`. Der Betrieb des eigenständigen Monitors bleibt unverändert.
 
 ## Fehler und unabhängige Rechte
 
@@ -65,6 +78,7 @@ Die Middleware antwortet bei bestätigtem Auftrag mit HTTP 200 und dem projizier
 | 409 `extension_busy`, `call_conflict`, `request_id_conflict` | Status neu laden, keine Ersatzwahl. |
 | 404 `request_not_found` | Kein bestätigter eigener Auftrag. Keinen weiteren Ruf starten. |
 | 503/504 oder fehlender Status | Anzeige und Aktionen sperren, mit derselben Auswahl neu verbinden. |
-| 409 `gdt_unassigned`, `gdt_ambiguous` | Nur Aktenaufruf gesperrt. Telefonie bleibt verfügbar. |
+| 409 `gdt_unassigned` | Eigenes Telefon wählen. |
+| 503 `gdt_unavailable` | GDT-Ziel oder Schreibrechte prüfen. Die Telefonie bleibt verfügbar. |
 
 Die [Rufgruppensteuerung](TELEFONIE-STEUERUNG.md) verwendet den Basis-Bearer und den Anlagenbezug unter `/api/v2/extension-routing`. Die Telefonwahl bleibt davon unabhängig. Live-Zähler und Statistik verbleiben in der Übersicht. Bei `rueckruf_tel_grund` bleibt der Auslöser Teil des Textfeldes `grund`.

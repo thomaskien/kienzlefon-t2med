@@ -46,7 +46,7 @@ class ModuleFixture(unittest.TestCase):
     def binary(self, legacy=False):
         self.write(m.APP / ".kienzlefon-installed", "")
         self.write(m.APP / "bin/server.php", "previous" if legacy else "current")
-        self.write(m.APP / "src/Version.php", (ROOT / "src/Version.php").read_text().replace("1.8.2", "1.5.8" if legacy else "1.8.2"))
+        self.write(m.APP / "src/Version.php", (ROOT / "src/Version.php").read_text().replace("1.8.3", "1.5.8" if legacy else "1.8.3"))
         if not legacy:
             shutil.copyfile(ROOT / "modul.json", m.APP / "modul.json")
 

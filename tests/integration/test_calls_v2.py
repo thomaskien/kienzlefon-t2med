@@ -108,6 +108,7 @@ class CallsV2:
             (new Kienzlefon\PatientDirectory($config))->replace([['id'=>'a','patient_number'=>123,
                 'first_name'=>'Lena','last_name'=>'Test','phones'=>['0233198877']]]);
         ''', json.dumps(c["fhir"])], cwd=ROOT, check=True)
+        (self.root/"gdt").mkdir(exist_ok=True)  # Only the root is provisioned by the installer.
         c["gdt"]["root"] = str(self.root/"gdt")
         c["clients"] = {}
         c["telephony"].update(extensions={},inactive_extensions=["300"])

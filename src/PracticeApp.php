@@ -44,41 +44,22 @@ final class PracticeApp
         return $view;
     }
 
-    /** GDT is attested separately by the App proxy, never inferred from the chosen phone. */
-    private static function gdtTarget(array $config, string $extension): array
-    {
-        $ids = [];
-        foreach ($config['clients'] as $id=>$row) {
-            if ($row['extension'] === $extension) {
-                $ids[] = (string)$id;
-            }
-        }
-        $error = match (count($ids)) { 0=>'gdt_unassigned', 1=>null, default=>'gdt_ambiguous' };
-        return [$ids[0] ?? null, ['gdt_available'=>$error === null,'gdt_reason_code'=>$error]];
-    }
-
     private static function phoneAction(Runtime $runtime, ?PhoneSelection $phones, ServerRequestInterface $request,
                                         string $action, array $input): array|PromiseInterface
     {
         $pbx = $request->getHeaderLine('X-Kienzlefon-Pbx-Id');
         $selection = $request->getHeaderLine('X-Kienzlefon-Selection');
-        $gdtExtension = $request->getHeaderLine('X-Kienzlefon-GDT-Extension');
-        [$gdtId,$gdt] = self::gdtTarget($runtime->config,$gdtExtension);
         if ($pbx !== '' && $pbx !== $runtime->config['telephony_control']['pbx_id']) throw new ControlError('phone_forbidden');
         if ($action === 'capabilities' && $input === ['abfrage'=>'telefonie'] && $selection === '') {
-            if (!$phones) return PhoneSelection::unavailable() + $gdt;
-            return $phones->capabilities() + $gdt;
+            return $phones?->capabilities() ?? PhoneSelection::unavailable();
         }
         $user = $request->getHeaderLine('X-Kienzlefon-User');
         if (!CallContract::digest($user) || $pbx === '') throw new ControlError('phone_forbidden');
         if ($action === 'patient') {
-            if (array_diff(array_keys($input),['request_id','number','patient_number'])) throw new ControlError('invalid_request');
-            if (!$gdt['gdt_available']) throw new ControlError($gdt['gdt_reason_code']);
-            return $runtime->lookup($input['number'] ?? '')->then(static function ($result) use ($runtime,$input,$gdtId,$gdtExtension) {
-                $answer = $runtime->openPatient(['client_id'=>$gdtId,'lookup_id'=>$result['lookup_id']] + $input);
-                unset($answer['client_id']);
-                return $answer + ['gdt_extension'=>$gdtExtension];
-            });
+            if ($request->hasHeader('X-Kienzlefon-GDT-Extension') || $request->getUri()->getQuery() !== '') {
+                throw new ControlError('invalid_request');
+            }
+            if ($selection === '' || !$phones) throw new ControlError('gdt_unassigned');
         }
         if (!$phones) throw new ControlError('state_unavailable');
         $owner = $phones->owner($user,$pbx);
@@ -89,14 +70,22 @@ final class PracticeApp
         }
         if (in_array($action,['select-phone','release-phone','desk'],true) && count($input) !== 1) throw new ControlError('invalid_request');
         if ($action === 'select-phone') {
-            return $phones->choose($owner,$extension)->then(static fn($data)=>$data + $gdt);
+            return $phones->choose($owner,$extension);
         }
-        if ($action === 'release-phone') return $phones->release($owner,$selection,$extension) + $gdt;
+        if ($action === 'release-phone') return $phones->release($owner,$selection,$extension);
+        if ($action === 'patient') {
+            if (count($input) !== 4 || !is_string($input['number'] ?? null)
+                || !is_int($input['patient_number'] ?? null) || $input['patient_number'] < 1
+                || $input['patient_number'] > 999999999999 || !CallContract::uuid($input['request_id'] ?? null,true)) {
+                throw new ControlError('invalid_request');
+            }
+            return $runtime->openSelectedPatient($owner,$selection,$input);
+        }
         $desk = $phones->desk($owner,$selection,$extension);
         if ($action === 'capabilities' && ($input['abfrage'] ?? null) === 'telefonie' && count($input) === 2) {
-            return $desk->snapshot()->then(static function ($state) use ($phones,$extension,$gdt) {
+            return $desk->snapshot()->then(static function ($state) use ($phones,$extension) {
                 CallContract::check($state['available']);
-                return $phones->capabilities($extension) + $gdt;
+                return $phones->capabilities($extension);
             });
         }
         if ($action === 'desk') return $runtime->deskView($desk)->then(self::publicDesk(...));

@@ -29,16 +29,19 @@ final class PhoneSelection
     {
         return ['call_control_version'=>2, 'phone_selection'=>'directory', 'permissions'=>[],
             'directory_available'=>false, 'extension'=>null, 'phone_bound'=>false, 'desk_available'=>false,
-            'reason_code'=>'directory_unavailable'];
+            'reason_code'=>'directory_unavailable','gdt_mode'=>'selected_extension',
+            'gdt_available'=>false,'gdt_reason_code'=>'gdt_unassigned'];
     }
 
     public function capabilities(?string $extension = null): array
     {
         $available = $this->link->available();
         $rights = $this->link->phoneRights();
+        $gdt = $extension !== null && $available && in_array('read',$rights,true);
         return ['call_control_version'=>2, 'phone_selection'=>'directory', 'permissions'=>$rights,
             'directory_available'=>$available, 'extension'=>$extension, 'phone_bound'=>$extension !== null,
             'desk_available'=>$extension !== null && $available,
+            'gdt_mode'=>'selected_extension','gdt_available'=>$gdt,'gdt_reason_code'=>$gdt ? null : 'gdt_unassigned',
             'reason_code'=>!$available ? 'directory_unavailable' : (!$rights ? 'phone_forbidden'
                 : ($extension === null ? 'phone_unselected' : null))];
     }

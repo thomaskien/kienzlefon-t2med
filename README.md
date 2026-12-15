@@ -4,7 +4,7 @@
 
 Anrufer erkennen, Gespräche und Warteschlangen überblicken, direkt wählen und die passende T2med-Akte öffnen: kienzlefon-t2med verbindet Asterisk mit T2med über eine zentrale Middleware.
 
-**Version 1.8.2 · von Dr. Thomas Kienzle** · [MIT-Lizenz](LICENSE) · [Änderungen](CHANGELOG.md)
+**Version 1.8.3 · von Dr. Thomas Kienzle** · [MIT-Lizenz](LICENSE) · [Änderungen](CHANGELOG.md)
 
 [Installation](docs/INSTALLATION.md) · [FHIR und T2med-Aufruf](docs/FHIR.md) · [Bedienung und Weblinks](docs/WEB.md) · [Desktop-Clients](docs/CLIENTS.md) · [Asterisk](docs/AMI_DIALPLAN.md)
 
@@ -72,7 +72,7 @@ Die Middleware unterstützt die [Modulschnittstelle 1 des Kienzle-Universalinsta
 
 ## Aktualisieren und Demo
 
-[Direktes Update auf 1.8.2](docs/INSTALLATION.md#update-auf-182) · Wer Normal und ROT in der App schaltet, sollte vor dem Update die Verfügbarkeit aller drei kompatiblen Pakete prüfen. Die bestehende Control-v2-Kopplung bleibt erhalten.
+[Direktes Update auf 1.8.3](docs/INSTALLATION.md#update-auf-183) · Für den [Aktenaufruf in der Praxis-App](docs/TELEFONIE-3.2-APP.md#aktenaufruf-mit-der-gewählten-nebenstelle) bestimmt das persönlich gewählte Telefon den GDT-Ordner. Bei Nebenstelle 300 legt die Middleware den Unterordner `300` beim ersten gültigen Aktenaufruf an. T2med muss diesen Ordner überwachen. Die App muss die Übergabe der bestätigten Telefonwahl unterstützen.
 
 ```sh
 git pull --ff-only

@@ -1,6 +1,8 @@
 """PHP App proxy boundary and real Fon 3.2 HTTP handlers. All call legs are synthetic."""
 from dataclasses import replace
+import concurrent.futures
 import hashlib
+import threading
 import json
 import os
 import pty
@@ -84,7 +86,9 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
     def test_choice_without_gdt_switch_and_separate_users(self):
         old = self.choices["laptop"][1]
         answer = self.choose("laptop","201")
-        self.assertFalse(answer["gdt_available"])
+        self.assertEqual(answer["gdt_mode"], "selected_extension")
+        self.assertTrue(answer["gdt_available"])
+        self.assertIsNone(answer["gdt_reason_code"])
         self.assertEqual(self.raw("patient",dict(number="0233198877",patient_number=123,request_id=new_id()))[1]["error"]["code"],"gdt_unassigned")
         self.assertEqual(self.raw("desk",dict(extension="300"),"laptop",old)[0],409)
         self.assertEqual(self.raw("desk",dict(extension="201"),"second",answer["selection"])[0],409)
@@ -100,7 +104,12 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
         status,job = self.api("dial",dict(target_type="internal",target="300",request_id=new_id()))
         self.assertEqual((status,job.get("state")),(200,"accepted"),job)
         self.assertEqual(self.actions[-1][1]["Channel"],"PJSIP/201")
-        self.assertEqual(self.api("release-phone",{})[0],200)
+        status, released = self.api("release-phone",{})
+        self.assertEqual(status,200)
+        self.assertEqual(released["gdt_mode"],"selected_extension")
+        self.assertFalse(released["gdt_available"])
+        self.assertEqual(released["gdt_reason_code"],"gdt_unassigned")
+        self.assertEqual(list((self.root/"gdt").iterdir()),[])
         self.assertEqual(self.api("desk",{})[0],409)
         self.assertEqual(self.desk("second")["extension"],"300")
 
@@ -215,18 +224,112 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
         self.assertIn("__KF3_TYPE=external",self.actions[-1][1]["Variable"])
         self.assertNotIn(typed,json.dumps(self.api("telephony/overview",auth=None)))
 
-    def test_named_gdt_target_independent_from_300(self):
-        self.config["clients"] = {"laptop":dict(label="GDT",extension="201",directory="gdt201")}
-        self.config["telephony"]["extensions"] = {"201":"Empfang"}
-        (self.root/"gdt"/"gdt201").mkdir(parents=True)
+    def test_gdt_only_creates_confirmed_numeric_destinations_at_first_valid_click(self):
+        root = self.root/"gdt"
+        self.assertEqual(self.config["clients"],{})
+        caps = self.raw("capabilities", dict(abfrage="telefonie"))[1]
+        self.assertEqual(caps["gdt_mode"],"selected_extension")
+        self.assertFalse(caps["gdt_available"])
+        self.assertEqual(caps["gdt_reason_code"],"gdt_unassigned")
+        self.assertTrue(self.api("capabilities",dict(abfrage="telefonie"))[1]["gdt_available"])
+        self.assertEqual(list(root.iterdir()),[])
+        for extension in ("201","300"):
+            self.choose("me",extension)
+            folder = root/extension
+            self.assertFalse(folder.exists())
+            data = dict(number="0233198877",patient_number=123,request_id=new_id())
+            for wrong in (dict(patient_number=999),dict(number="0233198888"),dict(patient_number="123"),
+                          dict(request_id="bad"),dict(directory="../bad"),dict(client_id="laptop")):
+                self.assertEqual(self.api("patient",dict(data,**wrong),"me")[0],400)
+                self.assertFalse(folder.exists())
+            status, result = self.api("patient",data,"me")
+            self.assertEqual(status,200,result)
+            self.assertEqual(result["gdt_extension"],extension)
+            self.assertEqual(result["status"],"sent")
+            self.assertEqual(result["request_id"],data["request_id"])
+            self.assertNotIn(str(root),json.dumps(result))
+            target = folder/"AUFRUFi.gdt"
+            self.assertIn(b"3000123\r\n",target.read_bytes())
+            self.assertEqual(folder.stat().st_mode & 0o777,0o770)
+            self.assertEqual(target.stat().st_mode & 0o777,0o660)
+            target.unlink()  # T2med consumed the file. A duplicated HTTP request must not publish again.
+            self.assertEqual(self.api("patient",data,"me"),(status,result))
+            self.assertEqual(list(folder.iterdir()),[])
+            self.assertEqual(self.api("patient",dict(data,request_id=new_id()),"me")[0],200)
+            self.assertTrue(target.is_file())
+        self.assertEqual({d.name for d in root.iterdir()},{"201","300"})
+        self.assertEqual(self.actions,[])
+
+    def test_gdt_does_not_use_named_clients_old_headers_or_foreign_selections(self):
+        self.config["clients"] = {"laptop":dict(label="GDT",extension="300",directory="gdt201")}
+        self.config["telephony"].update(extensions={"300":"Hausbesuch"},inactive_extensions=[])
+        root = self.root/"gdt"
+        (root/"gdt201").mkdir()
         self.start()
+        data = dict(extension="300",number="0233198877",patient_number=123,request_id=new_id())
+        original = self.choices["laptop"][1]
+        for header, status in (("X-Kienzlefon-Pbx-Id",403),("X-Kienzlefon-GDT-Extension",400),
+                               ("X-Kienzlefon-Workplace",400)):
+            self.assertEqual(self.raw("patient",data,"laptop",original,**{header:"201"})[0],status)
+        self.assertEqual(self.raw("patient",data,"second",original)[0],409)
+        self.assertEqual(self.raw("patient",dict(data,extension="201"),"laptop",original)[0],409)
+        for value in (300,"../201","300/201","300\n",""):
+            self.assertEqual(self.raw("patient",dict(data,extension=value),"laptop",original)[0],400)
+        self.choose("laptop","201")
+        self.assertEqual(self.raw("patient",data,"laptop",original)[0],409)
+        self.assertFalse((root/"300").exists())
+        self.assertFalse((root/"201").exists())
+        status, result = self.api("patient",data,"second")
+        self.assertEqual(status,200,result)
+        self.assertEqual(result["gdt_extension"],"300")
+        self.assertTrue((root/"300"/"AUFRUFi.gdt").is_file())
+        self.assertEqual(list((root/"gdt201").iterdir()),[])
+
+    def test_gdt_replaced_phone_and_unsafe_target_are_rejected(self):
+        root = self.root/"gdt"
+        phones = self.fon.config.directory.phones
+        phones["300"] = replace(phones["300"],generation=secrets.token_hex(16),label="Ersatz")
+        wait_for(lambda: any(row["id"] == "300" and row["label"] == "Ersatz"
+                             for row in self.api("telephony/overview",auth=None)[1]["extensions"]))
+        data = dict(number="0233198877",patient_number=123,request_id=new_id())
+        self.assertEqual(self.api("patient",data)[1]["error"]["code"],"phone_removed")
+        self.assertEqual(list(root.iterdir()),[])
+        self.choose("laptop","300")
+        outside = self.root/"outside"
+        outside.mkdir()
+        (root/"300").symlink_to(outside, target_is_directory=True)
+        status, response = self.api("patient",data)
+        self.assertEqual(status,503,response)
+        self.assertEqual(response["error"]["code"],"gdt_unavailable")
+        self.assertNotIn(str(root),json.dumps(response))
+        self.assertEqual(list(outside.iterdir()),[])
+        (root/"300").unlink()
+        self.assertEqual(self.api("patient",dict(data,request_id=new_id()))[0],200)
+        self.assertTrue((root/"300"/"AUFRUFi.gdt").is_file())
         self.assertEqual(self.desk()["extension"],"300")
-        status,answer = self.raw("patient",dict(number="0233198877",patient_number=123,request_id=new_id()),
-                                 **{"X-Kienzlefon-GDT-Extension":"201"})
-        self.assertEqual(status,200,answer)
-        self.assertTrue((self.root/"gdt"/"gdt201"/"AUFRUFi.gdt").is_file())
-        self.assertEqual(answer["gdt_extension"],"201")
-        self.assertEqual(self.desk()["extension"],"300")
+
+    def test_gdt_release_while_fon_checks_ownership_does_not_create_directory(self):
+        waiting, resume = threading.Event(), threading.Event()
+        previous = self.calls.handle
+
+        def delayed(method,path,*args,**kwargs):
+            result = previous(method,path,*args,**kwargs)
+            if path == "state" and method == "GET":
+                waiting.set()
+                resume.wait(5)
+            return result
+
+        self.calls.handle = delayed
+        data = dict(number="0233198877",patient_number=123,request_id=new_id())
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            future = pool.submit(self.api,"patient",data)
+            try:
+                self.assertTrue(waiting.wait(3))
+                self.assertEqual(self.api("release-phone",{})[0],200)
+            finally:
+                resume.set()
+            self.assertIn(future.result()[0],(409,503))
+        self.assertFalse((self.root/"gdt"/"300").exists())
 
     def test_install_migration_with_refusal_and_busy_line(self):
         self.setup_link(legacy=True)

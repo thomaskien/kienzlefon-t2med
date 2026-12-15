@@ -1,5 +1,17 @@
 # Änderungen
 
+## [1.8.3](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.3) · 16. Dezember 2026
+
+### GDT-Aktenaufruf über das gewählte Telefon
+
+- Ein Klick auf den Patientennamen konnte trotz gewähltem Telefon mit `gdt_unassigned` scheitern. Die Middleware verwendet jetzt die bestätigte persönliche Nebenstelle als GDT-Ziel. Eine zusätzliche Rechnerzuordnung entfällt für die Praxis-App.
+- Beim ersten gültigen Aktenaufruf legt die Middleware den fehlenden Unterordner an, etwa `300/AUFRUFi.gdt` für Hausbesuch. Die Telefonwahl und das Wählen einer Rufnummer erzeugen keine Datei.
+- Vor der Übergabe prüft die Middleware Patiententreffer und Telefonwahl erneut. Eine veraltete oder fremde Auswahl wird abgewiesen. Die konfigurierten Ziele des eigenständigen Anrufmonitors bleiben erhalten.
+
+Das [Update auf 1.8.3](docs/INSTALLATION.md#update-auf-183) ist von 1.8.2 direkt möglich. Für den Namensklick muss die Praxis-App den Modus `selected_extension` unterstützen und T2med den Ordner der gewählten Nebenstelle überwachen.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-t2med/releases/download/v1.8.3/t2med-1.8.3.tar.gz) · [SHA-256](https://github.com/thomaskien/kienzlefon-t2med/releases/download/v1.8.3/t2med-1.8.3.tar.gz.sha256)
+
 ## [1.8.2](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.2) · 15. Dezember 2026
 
 ### Normal und ROT ohne Arbeitsplatzbindung

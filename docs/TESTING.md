@@ -16,7 +16,7 @@ Zur praktischen Abnahme auf einem Linux-Testserver nach jedem Schritt `--status`
 
 `tests/integration/test_directory32.py` verbindet die echte PHP-Middleware mit dem Fon-HTTP-Dienst und simulierten Gesprächskanälen. Die Tests verwenden temporäre Schlüssel, eine Testdatenbank und Loopback. Sie prüfen die Kopplung ohne GDT, das Einlösen des Codes, Ablehnung und Belegung beim Wechsel, neue und ersetzte Telefone, zwei Benutzer, selektive Rechte, Vermittlungen, GDT und Wiederanbindung.
 
-Für die gemeinsame Abnahme 201 in der App auswählen, nur in Fon die externe 300 ergänzen und in der App auf 300 wechseln. Von 201 intern die 300 und von 300 eine externe Testnummer wählen. Praxisrufnummer, Netzannahme, Abweisung, Rückfrage, Übergabe, Rückfall, parallele Gruppenanrufe, getrennte Benutzer und Wiederanbindung ohne Doppelwahl praktisch prüfen. Ein gesonderter Test mit deaktivierter GDT-Zustellung muss weiterhin Telefonie erlauben.
+Für die gemeinsame Abnahme 201 in der App auswählen, nur in Fon die externe 300 ergänzen und in der App auf 300 wechseln. Von 201 intern die 300 und von 300 eine externe Testnummer wählen. Praxisrufnummer, Netzannahme, Abweisung, Rückfrage, Übergabe, Rückfall, parallele Gruppenanrufe, getrennte Benutzer und Wiederanbindung ohne Doppelwahl praktisch prüfen. Ohne eingerichtete GDT-Clients je einen freigegebenen Testpatienten über 201 und 300 aufrufen. Erst der Aktenaufruf darf den passenden nummerierten Ordner erzeugen. Bei veralteter Auswahl darf keine Datei entstehen. Auch bei einem gesperrten GDT-Ziel muss die Telefonie weiter funktionieren.
 
 ## Control v2 und Bestandswechsel
 

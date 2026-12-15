@@ -104,6 +104,16 @@ final class CallDesk
         });
     }
 
+    /** Confirm ownership against Fon without consuming the event cursor of a polling App. */
+    public function confirmExtension(): PromiseInterface
+    {
+        return $this->api('state')->then(function ($state) {
+            CallContract::check($state['available']);
+            CallContract::extensions($state, $this->extension, $this->settings['binding']['instances']);
+            return $this->extension;
+        });
+    }
+
     /** State is authoritative even when an offer disappeared or its last event went to another desk. */
     public function snapshot(): PromiseInterface
     {

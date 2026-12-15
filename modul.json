@@ -1,6 +1,6 @@
 {
   "modul": "t2med",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "schnittstelle": 1,
   "installer": "installer/install.sh",
   "funktionen": ["middleware", "app_anbindung"],
