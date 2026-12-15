@@ -4,19 +4,29 @@
 
 FHIR ist die Standardquelle. APS wird nur verwendet, wenn `patients.provider = "aps"` ausdrücklich gesetzt ist; es gibt keinen automatischen Rückfall.
 
+## Update von 1.5.8 auf 1.8.1
+
+**Die Middleware kann direkt von 1.5.8 auf 1.8.1 aktualisiert werden.** Eine Zwischenversion ist nicht erforderlich. Für die App-Telefonie mit Kienzlefon gilt folgende Reihenfolge.
+
+1. Bei einer Anlage mit Kienzlefon 2.7 zuerst [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) einspielen. Den bisherigen Zugang vorerst aktiv lassen.
+2. Im Universalinstaller die Middleware mit dem [Paket 1.8.1](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.1) aktualisieren. Beim direkten Aufruf im entpackten Verzeichnis `t2med` den Befehl `sudo bash installer/install.sh --update` verwenden. Das Softwareupdate übernimmt die vorhandenen Einstellungen.
+3. Für die freie Telefonwahl in der [Praxis-App](TELEFONIE-3.2-APP.md) anschließend im Fon-Webadmin die App-Telefonie freigeben. Bei einer bisherigen AMI-Anbindung einen [Control-v2-Zugang mit Einmalcode einrichten](#control-v2-einrichten-und-prüfen). Dazu im entpackten Verzeichnis `sudo bash installer/install.sh --konfigurieren` aufrufen und **4 · Kienzlefon verbinden** wählen.
+4. In der Praxis-App die Nebenstellenübersicht prüfen, ein eigenes Telefon auswählen und einen Testanruf durchführen. Alte Zugänge erst nach erfolgreicher Prüfung im Fon-Webadmin stilllegen.
+
 ## Freie Telefonwahl mit Kienzlefon 3.2
 
-Für eine gemeinsame Neuinstallation Kienzlefon ab 3.2 mit T2med-Anbindung und eine [kompatible Praxis-App](TELEFONIE-3.2-APP.md) verwenden. Der App-Proxy 3.9.5 unterstützt die persönliche Telefonwahl. Bei getrennten Rechnern wird die Fon-Verbindung direkt geprüft. Eine lokale Fon-Installation ist dann entbehrlich.
+Für die gemeinsame Neueinrichtung [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) mit T2med-Anbindung und eine [kompatible Praxis-App](TELEFONIE-3.2-APP.md) verwenden. Bei getrennten Rechnern prüft die Middleware die Verbindung zu Fon über das Netzwerk.
 
 **Neue Verbindung**
 Im Fon-Webadmin die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Bind-IP, Quell-IP, Ziel und gegebenenfalls Zertifikat wie unten beschrieben prüfen. Eine neue Kopplung fordert immer den Verzeichnismodus an. Das GDT-Menü darf leer bleiben. Für das Schalten von Normal und ROT nur die dafür vorgesehenen Bedienerkennungen eingeben. Mit Enter bleibt eine neue Liste leer. Im Betrieb entscheidet Fon über die wirksamen Rechte. Neue Telefone ausschließlich in Fon anlegen.
 
-**Reihenfolge für bestehende Anlagen**
-
-Meldet Fon in `/control/v2/connection` noch gemischte `clients` mit Telefon- und Rufgruppenrechten, die freie Telefonwahl vor dem Middleware-Wechsel mit dem bisherigen Stand Fon 3.2 und T2med 1.8 aktivieren. Alternativ zuerst Fon auf den bereinigten Stand aktualisieren. Erst danach kann die bereinigte Middleware die Verbindung akzeptieren. Einträge für Rufgruppen enthalten ausschließlich `extension: ""` und `permissions: ["routing"]`. Ein Zugang mit `phone_access.mode = "legacy"` erlaubt nur die Vorbereitung der Umstellung. Die Middleware verwendet weder alte Telefonbindungen noch AMI als Ersatz.
-
 **Vorhandener Control-v2-Zugang**
-Ein Softwareupdate mit `--update` behält den bisherigen Zugang. In Fon bei der betreffenden Installation die App-Telefonie erlauben und speichern. Anschließend in der Middleware `--konfigurieren` und Menüpunkt **4** wählen. Die Middleware prüft zunächst den bisherigen Zugang. Nach erfolgreicher lokaler Installation prüft sie probeweise das neue Verzeichnis und einen eigenen Telefonstatus. Es werden keine Gespräche ausgelöst. Bei freier Anlage innerhalb von fünf Minuten bestätigen. Bei Ablehnung bleibt der Dienstzugang erhalten. Telefonaktionen bleiben gesperrt. Bei Antwortverlust liest der Installer den wirksamen Modus erneut. Falls der Status unklar bleibt, die Verbindung prüfen und den Menüpunkt erneut aufrufen. Ein automatischer Rückwechsel ist ausgeschlossen.
+
+Ist die freie Telefonwahl bereits aktiv, bleiben Dienstzugang und Schlüssel erhalten. Eine erneute Kopplung entfällt.
+
+Bei alten Telefonzuordnungen zuerst Kienzlefon auf 3.2.2 und anschließend die Middleware auf 1.8.1 aktualisieren. In Fon die App-Telefonie für die betreffende Installation erlauben und speichern. In der Middleware `--konfigurieren` und Menüpunkt **4** wählen. Die Middleware prüft den bisherigen Zugang, das Verzeichnis und den Status einer Nebenstelle, ohne ein Gespräch auszulösen. Bei freier Anlage innerhalb von fünf Minuten bestätigen. Bei Ablehnung bleibt der Dienstzugang erhalten und die Telefonaktionen bleiben gesperrt. Bei Antwortverlust liest der Installer den wirksamen Modus erneut. Falls der Status unklar bleibt, die Verbindung prüfen und den Menüpunkt erneut aufrufen. Ein automatischer Rückwechsel ist ausgeschlossen.
+
+Zur Diagnose zeigt `GET /control/v2/connection` den Stand der Umstellung. Bei `phone_access.mode = "legacy"` steht der Wechsel noch aus. In `clients` sind nur Rufgruppenrechte mit `extension: ""` und `permissions: ["routing"]` zulässig.
 
 Im aktiven Verzeichnismodus lässt Enter die Rufgruppenkennungen unverändert. Eine ausdrückliche Neuanforderung ersetzt die Liste. Rechteerweiterungen in Fon prüfen. GDT-Ziele dürfen weiter benannte Kennungen besitzen. Für die Zustellung zählt die am Rechner in T2med gewählte Nebenstelle. Bei fehlender oder mehrdeutiger Zuordnung bleibt nur der Aktenaufruf gesperrt.
 
@@ -29,7 +39,7 @@ Für eine eigenständige Einrichtung mit Fon im Installer **7** wählen oder `su
 
 **Verbindung einrichten**
 
-1. In Kienzlefon im Menü `--konfigurieren` unter **T2med Control v2** die private Bind-IP inklusive möglicher VPN-Adresse, den Port und die erlaubte Quell-IP der Middleware wählen. Wenn der bisherige HTTP-Dienst lokal Port 8767 belegt, für TLS eine andere Adresse oder einen freien Port wie 8768 verwenden. Im Fon-Webadmin **Übersicht → T2med · Control v2** öffnen. Erst nach dem Speichern der Netzwerkbindung erscheint **Neue Middleware verbinden**. Dort die Rechte wählen, App-Telefonie erlauben und **Einmalcode erzeugen** drücken. Der Code ist zehn Minuten gültig. Das ältere Fon-Archiv 3.2 sperrt die Ausgabe im passwortlosen Webadmin. Dafür ist der korrigierte Fon-Stand erforderlich.
+1. In Kienzlefon im Menü `--konfigurieren` unter **T2med Control v2** die private Bind-IP inklusive möglicher VPN-Adresse, den Port und die erlaubte Quell-IP der Middleware wählen. Wenn der bisherige HTTP-Dienst lokal Port 8767 belegt, für TLS eine andere Adresse oder einen freien Port wie 8768 verwenden. Im Fon-Webadmin **Übersicht → T2med · Control v2** öffnen. Erst nach dem Speichern der Netzwerkbindung erscheint **Neue Middleware verbinden**. Dort die Rechte wählen, App-Telefonie erlauben und **Einmalcode erzeugen** drücken. Der Code ist zehn Minuten gültig.
 2. In der Middleware die lokale Bind-IP für den App-Dienst auf Port 8766 festlegen. Diese Adresse muss für die App erreichbar sein. Bei einem entfernten App-Server dessen Quell-IP über `--app-source-ip` freigeben. Die Adresse für die App und die Verbindung zur Anlage werden getrennt verwaltet.
 3. Das Ziel von Fon eingeben, etwa `https://10.10.0.5:8767`. Für die ausgehende Verbindung eine lokale Quell-IP wählen oder mit `auto` die Routenauswahl des Systems nutzen. Die am Fon-Server sichtbare Quell-IP muss freigegeben sein. Der SHA-256-Fingerabdruck aus dem Fon-Webadmin besteht aus 64 kleinen Hexzeichen. Bei TLS prüft die Middleware das vollständige Zertifikat vor dem ersten HTTP-Aufruf. HTTP ist ausschließlich auf Loopback zulässig.
 4. Den Einmalcode verdeckt eingeben. Die Middleware speichert ihr zufälliges Diensttoken vor dem Einlösen dauerhaft in `/etc/kienzlefon-t2med/fon.token` mit Modus 0600. Fon bekommt bei der Kopplung dessen Hash. Bei Antwortverlust die Einrichtung wiederholen. Die Middleware prüft den bestehenden Zugang zuerst. Schlüssel und Codes gehören weder in URLs noch in Befehlsargumente oder in die App.

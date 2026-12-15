@@ -10,13 +10,17 @@
 - Der Telefonbuchimport verwendet das serverseitige Programm `kienzlefon-connect`. Das Installationspaket enthält Connect und den FHIR-Importer für Linux auf amd64 und arm64.
 - Der Universalinstaller erkennt das Modul über Modulschnittstelle 1. Die Paketprüfung war mit den Versionen 1.13 und 1.14 erfolgreich.
 
-### Vor dem Update
+### Update von 1.5.8 auf 1.8.1
 
-Für die gemeinsame Neueinrichtung der App-Telefonie sind Kienzlefon ab 3.2 und eine [kompatible Praxis-App](docs/TELEFONIE-3.2-APP.md) erforderlich. Der Installer übernimmt vorhandene Dienstzugänge.
+**Die Middleware lässt sich direkt von 1.5.8 auf 1.8.1 aktualisieren.** Eine Zwischenversion ist nicht erforderlich.
 
-**Bei gemischten Telefon- und Rufgruppenfreigaben** zuerst Kienzlefon auf den bereinigten Stand aktualisieren oder die freie Telefonwahl noch mit Kienzlefon 3.2 und T2med 1.8 aktivieren. Erst danach die Middleware auf 1.8.1 aktualisieren. Die [Installationsanleitung](docs/INSTALLATION.md#freie-telefonwahl-mit-kienzlefon-32) beschreibt die Prüfung und die Reihenfolge.
+Wer von Kienzlefon 2.7 kommt und die App-Telefonie nutzen möchte, aktualisiert zuerst auf [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2), dann die Middleware auf 1.8.1. Anschließend [Control v2 für die Praxis-App einrichten und prüfen](docs/INSTALLATION.md#update-von-158-auf-181). Eine bereits aktive freie Telefonwahl bleibt erhalten.
 
-## 1.8
+## Entwicklung zwischen 1.5.8 und 1.8.1
+
+Die folgenden Einträge dokumentieren interne Entwicklungsstände. Alle für das Update benötigten Änderungen sind in 1.8.1 enthalten.
+
+### 1.8
 
 - Mit Kienzlefon 3.2 kann jeder angemeldete App-Benutzer direkt eine aktuelle Nebenstelle wählen. Neue SIP- und externe Telefone stehen nach dem Verzeichnisabgleich zur Verfügung.
 - Die Middleware prüft das eigene Telefon in Fon und trennt Sitzungen, Aufträge und Rücksprachen. Nach einer Unterbrechung kann die App die bestätigte Wahl wiederverwenden. Eine neu angelegte Nummer übernimmt keine alten Aufträge.
@@ -24,27 +28,27 @@ Für die gemeinsame Neueinrichtung der App-Telefonie sind Kienzlefon ab 3.2 und 
 - Der Installer behält beim Update den bisherigen Modus bei. Die Umstellung einer bestehenden Control-v2-Verbindung benötigt eine Leseprobe, eine freie Anlage und eine ausdrückliche Bestätigung.
 - [Schnittstelle für den App-Proxy](docs/TELEFONIE-3.2-APP.md). Modulschnittstelle 1 für Universalinstaller 1.13.
 
-## 1.7
+### 1.7
 
 - Ein Control-v2-Zugang für Kienzlefon ab 3.1 verbindet die Middleware lokal oder über das Praxisnetz mit der Anlage. Telefonie, Zähler, Rufgruppen, Anrufstatistik und Belegungsprüfung laufen über denselben Zugang.
 - Der Installer fragt Bind-IP, Fon-Ziel, optionale Quell-IP, Zertifikatfingerabdruck und Einmalcode ab. Eine bestehende Einrichtung behält bei einem Update ihren bisherigen Modus. Die Umstellung erfolgt im Konfigurationsmenü.
 - Die App-API bleibt erhalten. Die Nebenstellenübersicht funktioniert ohne eigenes Telefon. Bei Änderung der Rechte, Anlage oder Revision verwirft die Middleware veraltete Arbeitsplatzdaten.
 - Das Paket verwendet Modulschnittstelle 1 für Universalinstaller 1.13.
 
-## 1.6.2
+### 1.6.2
 
 - Automatische lokale Kopplung mit Kienzlefon ab 3.0.2 bei Installation, Update und erneuter Konfiguration. Die Modulschnittstelle 1 für den Universalinstaller 1.13 bleibt erhalten.
 - Ein separater Verzeichniszugang liefert Status und Beschriftungen auch ohne gebundenen Arbeitsplatz. Nach der Kopplung laufen alle Gespräche über Control v2, Zähler und Rufgruppen über v1 und die Eingangsstatistik über AMI.
 - Die laufende Middleware prüft Verzeichnis, freigegebene Arbeitsplätze, Anlagenkennung, Revision, Epoche und Statistik. Beim Abbruch ist die zuvor aktive Zuordnung wiederherstellbar. Bei einem Ausfall verfallen die Statusanzeigen und die Wahl bleibt gesperrt.
 - Der App-Proxy erhält Angaben zur Verfügbarkeit von Übersicht, Arbeitsplatzbindung und Telefon. [Schnittstelle für App 3.9.3](docs/TELEFONIE-3.0-APP.md#version-erkennen)
 
-## 1.6.1
+### 1.6.1
 
 Der Installer unterstützt die gemeinsame Modulschnittstelle 1 für den Kienzle-Universalinstaller ab 1.13. Er bietet ein eigenes Menü, die Bestandsabfrage als JSON, eine lesende Vorprüfung und getrennte Aufrufe für Installation, Update und Konfiguration. Das Manifest nennt die beiden Funktionen `middleware` und `app_anbindung`.
 
 Beim Update bleiben die eingerichteten Funktionen, Zugangsdaten, Arbeitsplätze und der Betriebszustand des Dienstes erhalten. Der Installer erkennt unterbrochene Aktualisierungen, sichert den alten Stand und veröffentlicht den technischen Modulstatus erst nach den Funktionsprüfungen. Vor einem Quellenwechsel oder dem Entfernen von Arbeitsplätzen fragt er nach den konkreten Auswirkungen. Die Prüfungen umfassen belegte Telefoniekanäle, AMI, konfigurierte Control-Zugänge und die lokale App-Anbindung. [Ablauf und Wiederherstellung](docs/INSTALLATION.md#modulschnittstelle-1)
 
-## 1.6.0
+### 1.6.0
 
 Für Kienzlefon 3.0 unterstützt die Middleware logische Nebenstellen mit externem Ziel. Control v2 liefert die Arbeitsplatzzuordnung, Rufabschnitte, Anrufzustände und erlaubten Vermittlungsaktionen. Die Patientensuche verwendet die freigegebene Gegenstelle. Bei unklarer Antwort liest die Middleware den Auftragsstand erneut. Die [App-Schnittstelle](docs/TELEFONIE-3.0-APP.md) beschreibt den separaten Gesprächszugang und die Arbeitsplatzbindung.
 

@@ -53,7 +53,7 @@ FHIR ist die Standardquelle. APS bleibt nur als ausdrücklich aktivierter Altbet
 
 ## Schnellstart
 
-1. In Kienzlefon 3.2 den Control-Zugang und die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Für ältere Anlagen gelten der [Asterisk-Vertrag](docs/AMI_DIALPLAN.md) und die [Transfer-Ergänzung](docs/TRANSFER_HANDOFF.md).
+1. In [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) den Control-Zugang und die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Für ältere Anlagen gelten der [Asterisk-Vertrag](docs/AMI_DIALPLAN.md) und die [Transfer-Ergänzung](docs/TRANSFER_HANDOFF.md).
 2. Middleware installieren:
 
    ```sh
@@ -71,6 +71,8 @@ Details zu Installation, Updates, Samba und Diagnose stehen in [Installation und
 Die Middleware unterstützt die [Modulschnittstelle 1 des Kienzle-Universalinstallers ab 1.13](docs/INSTALLATION.md#modulschnittstelle-1). Ohne Argumente öffnet der Installer das eigene Menü. `--status` meldet den lokalen Bestand als JSON, `--pruefen` prüft die Voraussetzungen ohne Änderungen.
 
 ## Aktualisieren und Demo
+
+Das [Update von 1.5.8 auf 1.8.1](docs/INSTALLATION.md#update-von-158-auf-181) ist direkt möglich. Für die App-Telefonie mit Kienzlefon 2.7 zuerst Kienzlefon auf 3.2.2 aktualisieren und nach dem Middleware-Update Control v2 einrichten.
 
 ```sh
 git pull --ff-only
