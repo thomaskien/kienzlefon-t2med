@@ -81,7 +81,7 @@ def prepare():
     m.WORK.mkdir(mode=0o700)
 
 
-def arm(action, samba, local, service_token, switch, legacy_fon):
+def arm(action, samba, local, service_token, switch):
     # All backups precede the first managed write. The program itself is
     # renamed on the same filesystem only after the service has stopped.
     before = m.inventory()
@@ -98,9 +98,8 @@ def arm(action, samba, local, service_token, switch, legacy_fon):
         units.append(ASTERISK_VIEW)
     if service_token:
         targets += [Path(service_token + s) for s in ("", ".lookup", ".workplace")]
-    for name in ("control", "routing", "counters"):
-        if (m.WORK / (name + ".token")).exists() or (name == "counters" and legacy_fon):
-            targets.append(m.CONFIG / (name + ".token"))
+    if (m.WORK / "control.token").exists():
+        targets.append(m.CONFIG / "control.token")
     services = {unit: service_state(unit) for unit in units}
     m.require(before["version"] or not services[SERVICE]["active"], "Nicht verwalteter Dienst läuft bereits.")
     files = []
@@ -114,7 +113,7 @@ def arm(action, samba, local, service_token, switch, legacy_fon):
     if before["version"] and action == "update":
         m.require(m.config(m.WORK / "config.toml").get("app_access", {}).get("enabled", False)
                   == before["funktionen"]["app_anbindung"], "Update würde die App-Anbindung ändern.")
-    atomic(PENDING, {"before": before, "action": action, "files": files, "services": services, "legacy_fon": legacy_fon})
+    atomic(PENDING, {"before": before, "action": action, "files": files, "services": services})
     return services[SERVICE]["active"]
 
 
@@ -194,7 +193,7 @@ def restore():
     if not previous["version"] and service_state(SERVICE)["enabled"]:
         ctl("disable", SERVICE)
     if (m.WORK / "fon-applying").exists():
-        work = m.WORK / "legacy-plan" if state["legacy_fon"] else m.WORK
+        work = m.WORK / "legacy-plan" if state.get("legacy_fon") else m.WORK
         subprocess.run([m.FON_PYTHON, "-Im", "kienzlefon.t2med_counters", "rollback", "--work", work], check=True)
     if replaced:
         if previous["version"]:
@@ -251,7 +250,7 @@ def main(args):
     if command == "confirm":
         confirm_changes(args[0] == "yes")
     elif command == "arm":
-        active = arm(args[0], args[1] == "0", args[2] == "yes", args[3], args[4] == "1", args[5] == "1")
+        active = arm(args[0], args[1] == "0", args[2] == "yes", args[3], args[4] == "1")
         print(int(active))
     elif command == "commit":
         commit(args[0] == "yes")

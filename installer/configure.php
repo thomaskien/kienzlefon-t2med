@@ -262,8 +262,9 @@ function validateConfig(array $config): array
 {
     $defaults=Config::read(dirname(__DIR__) . '/config.example.json');
     foreach (['call_statistics','telephony_control','app_access'] as $section) $config[$section] ??= $defaults[$section];
-    $config['telephony_control'] += array_intersect_key($defaults['telephony_control'], array_flip(['routing_token_file','legacy_routing','mode','installation_id','tls_fingerprint','source_ip']));
-    $config['app_access'] += ['workplace_mode' => 'fon'];
+    unset($config['telephony_control']['routing_token_file'], $config['telephony_control']['legacy_routing']);
+    $config['telephony_control'] += array_intersect_key($defaults['telephony_control'], array_flip(['mode','installation_id','tls_fingerprint','source_ip']));
+    unset($config['app_access']['allowed_clients'], $config['app_access']['workplace_mode']);
     $schema = [
         'http' => ['listen', 'public_url', 'allowed_hosts', 'allowed_networks'],
         'ami' => ['host', 'port', 'username', 'secret', 'tls', 'ca_file'],
@@ -273,8 +274,8 @@ function validateConfig(array $config): array
         'patients' => ['provider'],
         'fhir' => ['base_url','binary','database','tls_verify','ca_file','timeout_seconds','max_pages','max_patients','local_area_code','cache_seconds'],
         'call_statistics' => ['enabled','database_path','timezone','pbx_id'],
-        'telephony_control' => ['enabled','base_url','token_file','routing_token_file','legacy_routing','pbx_id','request_database','mode','installation_id','tls_fingerprint','source_ip'],
-        'app_access' => ['enabled','token_file','allowed_clients','workplace_mode','allowed_networks'],
+        'telephony_control' => ['enabled','base_url','token_file','pbx_id','request_database','mode','installation_id','tls_fingerprint','source_ip'],
+        'app_access' => ['enabled','token_file','allowed_networks'],
     ];
     $expectedTop = array_merge(array_keys($schema), ['clients']);
     $actualTop = array_keys($config);
@@ -657,31 +658,24 @@ function main(array $argv): int
             $reader = stageServiceKey($control['token_file'], $argv[4], $work . '/control.token');
             if (hash_equals($config['ami']['secret'], $reader)) throw new ConfigurationError('AMI- und Control-Schlüssel müssen getrennt sein.');
             if (file_put_contents($work . '/control.sha256', hash('sha256', $reader)) === false) throw new ConfigurationError('Control-Übergabe ist nicht schreibbar.');
-            if (($info['routing_pairing_version'] ?? null) === 1) {
-                $managed = dirname($argv[4]) . '/routing.token';
-                $path = $control['routing_token_file'] ?: $managed;
-                $writer = stageServiceKey($path, $managed, $work . '/routing.token');
-                if ($writer === $reader || $writer === $config['ami']['secret']) throw new ConfigurationError('Der Rufgruppenzugang benötigt einen eigenen Schlüssel.');
-                if (file_put_contents($work . '/routing.sha256', hash('sha256', $writer)) === false) throw new ConfigurationError('Rufgruppen-Übergabe ist nicht schreibbar.');
-                $config['telephony_control']['routing_token_file'] = $path;
-                if ($control['enabled'] && $control['routing_token_file'] === '' && is_file($control['token_file']) && is_file($work . '/routing.token')) {
-                    touch($work . '/check-legacy-writer');
-                }
-            } elseif ($control['routing_token_file'] !== '') {
-                throw new ConfigurationError('Fon unterstützt die vorhandene Rufgruppenkopplung nicht.');
-            }
             if ($control !== $config['telephony_control'] || $stats !== $config['call_statistics']) {
                 writeTables($argv[2], $config, ['telephony_control', 'call_statistics']);
             }
             return 0;
         }
-        if ($command === 'retain-routing-key' && count($argv) === 4) {
-            // Fon plan confirmed the previous control token is a registered external writer.
-            $config = Config::load($argv[2]);
-            $config['telephony_control']['routing_token_file'] = $config['telephony_control']['token_file'];
-            $config['telephony_control']['token_file'] = $argv[3];
-            $config['telephony_control']['legacy_routing'] = true;
-            writeTables($argv[2], $config, ['telephony_control']);
+        if ($command === 'clean-app-policy' && count($argv) === 3) {
+            $raw = Config::read($argv[2]);
+            $tables = [];
+            if (array_intersect_key($raw['app_access'] ?? [], ['allowed_clients'=>true, 'workplace_mode'=>true])) {
+                $tables[] = 'app_access';
+            }
+            if (array_intersect_key($raw['telephony_control'] ?? [], ['legacy_routing'=>true, 'routing_token_file'=>true])) {
+                $tables[] = 'telephony_control';
+            }
+            if ($tables) {
+                writeTables($argv[2], validateConfig($raw), $tables);
+                echo 'cleaned';
+            }
             return 0;
         }
         if ($command === 'app-enabled' && count($argv) === 3) {
@@ -715,36 +709,10 @@ function main(array $argv): int
                 $config['app_access'] = $access;
                 writeTables($argv[2], $config, ['app_access']);
             }
-            $clients = [];
-            // Never project GDT targets into the App's routing policy on Control v2.
-            $localIds = $config['telephony_control']['mode'] === 'legacy' ? $access['allowed_clients'] : [];
-            foreach ($localIds as $id) {
-                if (!isset($config['clients'][$id])) continue;
-                $c = $config['clients'][$id];
-                $clients[] = ['id' => $id, 'label' => $c['label'], 'extension' => $c['extension']];
-            }
             $app = ['enabled' => true, 'middleware_url' => 'http://' . $host . ':' . $port,
-                'token_file' => '/etc/kienzlefon-app/t2med-token', 'clients' => $clients];
+                'token_file' => '/etc/kienzlefon-app/t2med-token'];
             $policy = empty($argv[6]) ? [] : json_decode(file_get_contents($argv[6]), true, 16, JSON_THROW_ON_ERROR);
-            if (!is_array($policy)) throw new ConfigurationError('Ungültige App-Arbeitsplatzfreigabe.');
-            if (array_key_exists('clients', $policy) && (!is_array($policy['clients']) || !array_is_list($policy['clients']))) {
-                throw new ConfigurationError('Ungültige App-Arbeitsplatzliste.');
-            }
-            if (!empty($policy['clients']) || array_key_exists('workplace_mode', $policy)) {
-                $app['clients'] = [];
-                foreach ($policy['clients'] ?? [] as $client) {
-                    if (!\Kienzlefon\TelephonyContract::valid('AppClient', $client, true)) {
-                        throw new ConfigurationError('Ungültiger Eintrag in der App-Arbeitsplatzliste.');
-                    }
-                    $app['clients'][] = \Kienzlefon\TelephonyContract::project('AppClient', $client);
-                }
-            }
-            if (array_key_exists('workplace_mode', $policy)) {
-                if (!is_string($policy['workplace_mode']) || $policy['workplace_mode'] === '') {
-                    throw new ConfigurationError('Ungültiger Arbeitsplatzmodus in der App.');
-                }
-                $app['workplace_mode'] = $policy['workplace_mode'];
-            }
+            if (!is_array($policy)) throw new ConfigurationError('Ungültige Anlagenkonfiguration der App.');
             $pbx = $config['telephony_control']['pbx_id'];
             $appPbx = $policy['pbx_id'] ?? '';
             if ($appPbx !== '' && !\Kienzlefon\TelephonyContract::valid('PbxId', $appPbx)) {

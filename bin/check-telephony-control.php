@@ -13,8 +13,9 @@ try {
         (new UnifiedControl($config,static function(){}))->verify()->then(static function ($status) use (&$ok) {
             if ($status['directory_mode']) {
                 echo "Control v2 bestätigt. Freie Telefonwahl aus Fon, ",$status['phones']," Telefone. Telefonrechte ",
-                    implode(', ',$status['phone_permissions']) ?: 'keine',". Rufgruppenkennungen ",$status['clients'],".\n";
-            } else echo "Control v2 bestätigt. App-Telefonie nicht aktiviert. Rufgruppenkennungen ",$status['clients'],".\n";
+                    implode(', ',$status['phone_permissions']) ?: 'keine',".\n";
+            } else echo "Control v2 bestätigt. App-Telefonie nicht aktiviert.\n";
+            echo "Rufgruppensteuerung der Installation: ",$status['routing'],".\n";
             $ok = true;
         },static fn()=>fwrite(STDERR,"Control v2 nicht bestätigt. Ziel, Fingerabdruck, Anlagenstatus und Freigaben prüfen.\n"));
         Loop::run();
@@ -22,12 +23,6 @@ try {
     }
     $control=new TelephonyControl($config);
     $checks = [$control->refresh()];
-    if ($config['telephony_control']['routing_token_file'] !== '') {
-        $checks[] = $control->workplaces()->then(static fn() => true, static function () {
-            fwrite(STDERR, "Rufgruppenzugang oder Arbeitsplatzfreigabe nicht abrufbar.\n");
-            return false;
-        });
-    }
     \React\Promise\all($checks)->then(function($results)use($control,&$ok){
         $ok=$control->connected();
         $v=$control->view([],null,[]);

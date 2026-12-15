@@ -42,7 +42,7 @@ class CallsV2:
             (self.root/role).write_text(token)
             (self.root/role).chmod(0o600)
         digest = hashlib.sha256(self.tokens["reader"].encode()).hexdigest()
-        (self.root/"v1.json").write_text(encode_credentials({"reader": (digest, set())}))
+        (self.root/"v1.json").write_text(encode_credentials({"reader": digest}))
         (self.root/"v1.json").chmod(0o600)
         source = self.root/"fon.toml"
         source.write_text((FON/"config/kienzlefon.toml.example").read_text().replace("CHANGE_ME_MAIN_NUMBER", "4923311234"))
@@ -149,7 +149,8 @@ class CallsV2:
             headers["X-Kienzlefon-Token"] = web_token
         if extra:
             headers.update(extra)
-        req = urllib.request.Request(self.url + "/api/v1/" + action, headers=headers,
+        path = action if action.startswith("/api/v2/") else "/api/v1/" + action
+        req = urllib.request.Request(self.url + path, headers=headers,
                                      data=json.dumps(body).encode() if body else None)
         try:
             with urllib.request.urlopen(req, timeout=8) as resp:
@@ -229,7 +230,7 @@ class CallsV2:
                 termios.tcsetattr(slave,termios.TCSANOW,attrs)
                 with subprocess.Popen(["php",ROOT/"installer/control-v2.php","prepare",plan,token,"","1"],
                                       stdin=slave,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
-                    os.write(master, ("\n"+base+"\n127.0.0.1\n"+pin_value+"\n"+("laptop\n"+code+"\n" if first else "\n")).encode())
+                    os.write(master, ("\n"+base+"\n127.0.0.1\n"+pin_value+"\n"+(code+"\n" if first else "\n")).encode())
                     output = proc.communicate(timeout=20)[0].decode()
                     self.assertNotIn(code,output)
                     self.assertNotIn(token.read_text().strip(),output)
@@ -294,7 +295,7 @@ class CallsV2:
         self.assertFalse(self.ami.actions)
         self.assertTrue(all(path.startswith("/control/v2/") for path in seen))
         self.assertTrue({"/control/v2/plant/state","/control/v2/statistics","/control/v2/occupancy",
-                         "/control/v2/routing/workplaces","/control/v2/directory"}.issubset(seen))
+                         "/control/v2/routing/access","/control/v2/directory"}.issubset(seen))
         self.log.flush()
         self.log.seek(0)
         log = self.log.read()

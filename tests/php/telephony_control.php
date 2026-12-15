@@ -36,30 +36,6 @@ test('Control: current parts, transport age, stale state and partial failure are
         $mode='offline';settled($control->refresh());eq($control->view([],null,[])['routing_control']['reason_code'],'source_disconnected');
     }finally{cleanControl($dir);}
 });
-test('Control: paired scope fails closed on wrong practice, malformed grant or missing endpoint', function () {
-    [$dir, $config] = controlEnv();
-    $config['telephony_control']['routing_token_file'] = $dir.'/writer';
-    $scope = ['schema_version'=>1, 'pbx_id'=>'test-pbx', 'remote_enabled'=>true, 'mode'=>'all', 'client_ids'=>[]];
-    $response = ['status'=>200, 'body'=>$scope];
-    $send = function ($method, $path) use (&$response) {
-        eq([$method,$path], ['GET','/control/v1/routing/workplaces']);
-        return React\Promise\resolve($response);
-    };
-    $control = new Control($config, false, $send);
-    try {
-        eq(settled($control->workplaces()), $scope);
-        foreach ([['pbx_id'=>'other'], ['client_ids'=>new stdClass()], ['remote_enabled'=>1],
-                  ['mode'=>'selected','client_ids'=>['a','a']], ['mode'=>'all','client_ids'=>['a']]] as $invalid) {
-            $response['body'] = array_replace($scope, $invalid);
-            failsCode(fn() => settled($control->workplaces()), 'state_unavailable');
-        }
-        foreach ([401=>'upstream_authentication_failed', 404=>'state_unavailable', 501=>'state_unavailable', 503=>'upstream_unreachable'] as $status=>$reason) {
-            $response = ['status'=>$status,'body'=>null];
-            failsCode(fn() => settled($control->workplaces()), $reason);
-        }
-    } finally { cleanControl($dir); }
-});
-
 test('Control: eine inaktive Nebenstelle aus der Fon-Anlage erscheint nicht als Arbeitsplatz',function(){
     [$dir,$config,$state,$caps,$command,$now]=controlEnv();
     $hidden=$state['extensions'][0]['id'];
@@ -71,46 +47,8 @@ test('Control: eine inaktive Nebenstelle aus der Fon-Anlage erscheint nicht als 
         $view=$control->view([],null,[]);
         eq($view['routing_control']['available'],true);
         eq(in_array($hidden,array_column($view['extensions'],'id'),true),false);
-        failsCode(fn()=>$control->submit(array_replace($command,['extension'=>$hidden])),'unknown_extension');
+        failsCode(fn()=>$control->routing(),'not_supported');
     } finally {cleanControl($dir);}
-});
-test('Control: lost reply survives middleware restart and never repeats POST',function(){
-    [$dir,$c,$state,$caps,$cmd,$now,$overview]=controlEnv();$mono=100.;$posts=0;$queries=0;$response=null;
-    $send=function($method,$path,$body)use(&$posts,&$queries,&$response,$state,$caps){
-        if($method==='POST'){$posts++;return React\Promise\reject(new ControlError('upstream_timeout'));}
-        if(str_contains($path,'requests/')){$queries++;return React\Promise\resolve($response??['status'=>404,'body'=>['request'=>null,'error'=>(new ControlError('request_not_found'))->payload()]]);}
-        return React\Promise\resolve(['status'=>200,'body'=>str_ends_with($path,'capabilities')?$caps:$state]);
-    };
-    $make=fn()=>new Control($c,false,$send,fn()=>$now,fn()=>$mono);
-    try{
-        $a=$make();settled($a->refresh());$r=settled($a->submit($cmd));eq($r['request']['state'],'unknown');eq($posts,1);eq(Contract::valid('CommandResponse',$r),true);
-        $a=$make();settled($a->refresh());eq(settled($a->submit($cmd))['request']['state'],'unknown');eq($posts,1);
-        $changed=$cmd;$changed['member']=true;failsCode(fn()=>$a->submit($changed),'request_id_conflict');
-        failsCode(fn()=>$a->get($cmd['request_id'],['not-allowed']),'client_forbidden');
-        $a->poll();eq($queries,1);eq($a->get($cmd['request_id'])['request']['state'],'unknown');
-        $job=$r['request'];$job=array_replace($job,['state'=>'applied','error'=>null,'applied_at'=>gmdate('c',(int)$now),'result_revision'=>'r1:'.$cmd['pbx_epoch'].':18','changed'=>true]);$response=['status'=>200,'body'=>['request'=>$job,'error'=>null]];
-        $a=$make();$a->poll();eq($a->get($cmd['request_id'])['request']['state'],'applied');eq($posts,1);
-        $j=new RoutingJournal($c['telephony_control']['request_database']);$j->prune($now+604799);eq($j->get($cmd['request_id'])!==null,true);$j->prune($now+604801);eq($j->get($cmd['request_id']),null);
-    }finally{cleanControl($dir);}
-});
-test('Control: expired unknown request requires confirmed absence; no reapply after new epoch',function(){
-    [$dir,$c,$state,$caps,$cmd,$now]=controlEnv();$mono=0.;$offline=true;$posts=0;
-    $send=function($method,$path,$body)use(&$posts,&$offline,&$state,$caps){if($method==='POST'){$posts++;return React\Promise\reject(new ControlError('upstream_timeout'));}if(str_contains($path,'requests/'))return $offline?React\Promise\reject(new ControlError('upstream_unreachable')):React\Promise\resolve(['status'=>404,'body'=>['request'=>null,'error'=>(new ControlError('request_not_found'))->payload()]]);return React\Promise\resolve(['status'=>200,'body'=>str_ends_with($path,'capabilities')?$caps:$state]);};
-    $a=new Control($c,false,$send,function()use(&$now){return $now;},function()use(&$mono){return $mono;});
-    try{settled($a->refresh());settled($a->submit($cmd));$now+=40;$mono+=40;$a->poll();eq($a->get($cmd['request_id'])['request']['state'],'unknown');$offline=false;$mono+=6;$a->poll();eq($a->get($cmd['request_id'])['request']['state'],'expired');eq($posts,1);eq(Contract::valid('CommandResponse',$a->get($cmd['request_id'])),true);}finally{cleanControl($dir);}
-});
-test('Control: per direction permission, unknown membership, last member, epoch, revision and expiry',function(){
-    [$dir,$c,$state,$caps,$cmd,$now]=controlEnv();$posts=0;
-    $send=function($method,$path,$body)use(&$state,$caps,&$posts){if($method==='POST'){$posts++;throw new RuntimeException('Unexpected POST');}return React\Promise\resolve(['status'=>200,'body'=>str_ends_with($path,'capabilities')?$caps:$state]);};
-    $a=new Control($c,false,$send,fn()=>$now);
-    try{
-        settled($a->refresh());$bad=$cmd;$bad['expected_revision']='r1:'.$cmd['pbx_epoch'].':1';failsCode(fn()=>$a->submit($bad),'revision_conflict');
-        $bad=$cmd;$bad['expires_at']=gmdate('c',(int)$now);failsCode(fn()=>$a->submit($bad),'request_expired');
-        $bad=$cmd;$bad['pbx_epoch']='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';$bad['expected_revision']='r1:'.$bad['pbx_epoch'].':1';failsCode(fn()=>$a->submit($bad),'pbx_restarted');
-        $state['extensions'][0]['routing']['permissions']['normal']['can_disable']=false;$state['extensions'][0]['routing']['permissions']['normal']['disable_reason']='admin_locked';settled($a->refresh());failsCode(fn()=>$a->submit($cmd),'admin_locked');
-        foreach($state['extensions'] as &$e)$e['routing']['normal']=$e['id']==='201';unset($e);$state['extensions'][0]['routing']['permissions']['normal']['can_disable']=true;$state['extensions'][0]['routing']['permissions']['normal']['disable_reason']=null;settled($a->refresh());failsCode(fn()=>$a->submit($cmd),'last_member');
-        $state['extensions'][0]['routing']['normal']=null;settled($a->refresh());failsCode(fn()=>$a->submit($cmd),'state_unavailable');eq($posts,0);
-    }finally{cleanControl($dir);}
 });
 test('Control: scoped app token cannot access bootstrap, FHIR, patient search, GDT or dialing',function(){
     [$dir,$c]=controlEnv();$c['app_access']=['enabled'=>true,'token_file'=>$dir.'/app.token','allowed_clients'=>['empfang-1'],'allowed_networks'=>['127.0.0.1/32']];$secret=str_repeat('a',64);file_put_contents($dir.'/app.token',$secret);chmod($dir.'/app.token',0600);
@@ -119,7 +57,7 @@ test('Control: scoped app token cannot access bootstrap, FHIR, patient search, G
     try{
         $r=$req('/api/v1/telephony/overview');eq($r->getStatusCode(),200);$v=json_decode((string)$r->getBody(),true);eq(Contract::valid('Overview',$v),true);eq(isset($v['calls']),false);eq(isset($v['patient_directory']),false);
         foreach(['/api/v1/bootstrap','/api/v1/telephony','/api/v1/fhir/status','/api/v1/patients/search','/api/v1/patient-open','/api/v1/calls'] as $path)eq($req($path)->getStatusCode(),403);
-        eq($req('/api/v1/extension-routing','POST',['Content-Type'=>'text/plain'])->getStatusCode(),415);
+        eq($req('/api/v1/extension-routing','POST',['Content-Type'=>'text/plain'])->getStatusCode(),404);
         eq($req('/api/v1/telephony/overview','GET',['Origin'=>'http://evil.example'])->getStatusCode(),403);
         file_put_contents($dir.'/app.token',str_repeat('b',64));eq($req('/api/v1/telephony/overview')->getStatusCode(),401);
     }finally{$runtime->stop();cleanControl($dir);}

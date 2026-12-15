@@ -57,7 +57,7 @@ class ModuleTests(ModuleFixture):
     def test_readonly_planned_dependencies_and_immediate_recheck(self):
         steps = [dict(modul=m.PRACTICE, version="3.9.5", aktion="installieren", rollenplan="app"),
                  dict(modul=m.FON, version="3.1", aktion="installieren", t2med=True),
-                 dict(modul="t2med", version="1.8.1", aktion="installieren")]
+                 dict(modul="t2med", version="1.8.2", aktion="installieren")]
         self.setplan(steps)
         with self.assertRaisesRegex(m.Problem, "3.2"):
             m.check("pruefen", False, "")
@@ -82,7 +82,7 @@ class ModuleTests(ModuleFixture):
 
     def test_app_only_combination_and_bad_plans(self):
         app = dict(modul=m.PRACTICE, version="3.9.1", aktion="installieren", rollenplan="app-abholer")
-        own = dict(modul="t2med", version="1.8.1", aktion="installieren")
+        own = dict(modul="t2med", version="1.8.2", aktion="installieren")
         self.setplan([app, own])
         self.assertEqual(m.check("pruefen", False, ""), "control-app")
         for steps in ([own, app], [own], [app, own, own], [app, own | dict(version="1.6.0")],
@@ -116,7 +116,7 @@ class ModuleTests(ModuleFixture):
 
     def test_update_plan_matches_installed_state_without_roles(self):
         self.install()
-        step = dict(modul="t2med", version="1.8.1", aktion="update")
+        step = dict(modul="t2med", version="1.8.2", aktion="update")
         self.setplan([step], {"t2med": m.inventory()})
         self.assertEqual(m.check("pruefen", False, ""), "standard")
         self.assertEqual(m.check("update", False, ""), "standard")

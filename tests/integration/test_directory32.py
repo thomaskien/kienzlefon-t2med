@@ -47,8 +47,7 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
                     permissions=self.scopes,approved=legacy_rows,requested=legacy_rows)
         else:
             body = dict(code=self.fon.links.issue(cfg,self.scopes,directory_allowed=True),token_sha256=sha(key),
-                        phone_access=dict(mode="directory"),
-                        clients=[dict(client_id="laptop",extension="", permissions=["routing"])])
+                        phone_access=dict(mode="directory"))
             self.installation, _ = self.fon.links.pair(cfg,body)
         self.config["telephony_control"].update(mode="unified",installation_id=self.installation,
             token_file=str(token),routing_token_file="",legacy_routing=False)
@@ -153,26 +152,29 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
 
     def test_separate_routing_and_grant_revocation(self):
         def routing():
-            return self.api("extension-routing/workplaces",auth=None,
-                extra={"Authorization":"Bearer "+self.tokens["app"]})[1]["client_ids"]
-        self.assertEqual(routing(),["laptop"])
+            status, data = self.api("/api/v2/extension-routing/access", auth=None,
+                                    extra={"Authorization":"Bearer "+self.tokens["app"]})
+            self.assertEqual(status,200,data)
+            self.assertFalse({"client_ids","installation_id","clients"} & data.keys())
+            return data["granted"]
+        self.assertTrue(routing())
         self.choose("second","201")
-        self.assertEqual(routing(),["laptop"])
+        self.assertTrue(routing())
         cfg = self.fon.config
         row, = self.fon.links.overview(cfg)
         self.fon.links.administer(cfg,"approve",self.installation,row["revision"],
-                                  self.scopes,row["clients"],directory_allowed=False)
+                                  self.scopes,directory_allowed=False)
         wait_for(lambda: not self.raw("capabilities",dict(abfrage="telefonie"))[1].get("permissions"))
         self.assertEqual(self.raw("select-phone",dict(extension="201"))[0],403)
         self.assertEqual(self.api("dial",dict(target="201",request_id=new_id()))[0],403)
-        self.assertEqual(routing(),["laptop"])
+        self.assertTrue(routing())
         self.assertEqual(self.actions,[])
 
     def test_read_only_and_reconnect(self):
         cfg = self.fon.config
         row, = self.fon.links.overview(cfg)
         self.fon.links.administer(cfg,"approve",self.installation,row["revision"],
-                                  ["read","directory"],[],directory_allowed=True)
+                                  ["read","directory"],directory_allowed=True)
         wait_for(lambda: self.raw("capabilities",dict(abfrage="telefonie"))[1].get("permissions") == ["read"])
         self.assertTrue(all(not row["dial"] and not row["transfer_target"] and not row["click_to_dial_source"]
                             for row in self.desk()["extensions"]))
@@ -263,7 +265,7 @@ class DirectoryMode(base.CallsV2, unittest.TestCase):
             attrs = termios.tcgetattr(slave)
             attrs[3] &= ~termios.ECHO
             termios.tcsetattr(slave,termios.TCSANOW,attrs)
-            os.write(master,("\n"+self.config["telephony_control"]["base_url"]+"\n127.0.0.1\nlaptop\n"+code+"\n").encode())
+            os.write(master,("\n"+self.config["telephony_control"]["base_url"]+"\n127.0.0.1\n"+code+"\n").encode())
             result = subprocess.run(["php",ROOT/"installer/control-v2.php","prepare",plan,token,"","1"],
                                     stdin=slave,capture_output=True,text=True,timeout=20)
             self.assertNotIn(code,result.stderr)

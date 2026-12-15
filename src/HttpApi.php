@@ -13,7 +13,8 @@ final class HttpApi
     public function __invoke(ServerRequestInterface $request): Response|PromiseInterface
     {
         $path=$request->getUri()->getPath();
-        $controlPath=$path==='/api/v1/telephony/overview'||str_starts_with($path,'/api/v1/extension-routing');
+        $routingPath=str_starts_with($path, '/api/v2/extension-routing');
+        $controlPath=$routingPath||$path==='/api/v1/telephony/overview'||str_starts_with($path,'/api/v1/extension-routing');
         $service=$request->hasHeader('Authorization');
         try {
             $http = $this->runtime->config['http'];
@@ -35,7 +36,6 @@ final class HttpApi
                 $result = PracticeApp::handle($this->runtime, $request);
                 return \React\Promise\resolve($result)->then(self::json(...), self::controlFailure(...));
             }
-            $allowedClients=null;
             if ($service) {
                 $app=$this->runtime->config['app_access'];
                 if (!$app['enabled']) throw new ControlError('unauthenticated');
@@ -44,10 +44,9 @@ final class HttpApi
                 if (!self::allowedAddress($address,$app['allowed_networks'])) throw new ControlError('forbidden_network');
                 // A scoped service credential never falls through into the legacy API.
                 if (!$controlPath) throw new ControlError('client_forbidden');
-                $allowedClients=$app['allowed_clients'];
             }
             if ($controlPath) {
-                return $this->control($request,$allowedClients,$service);
+                return $this->control($request,$service);
             }
             if ($method === 'GET' && $path === '/api/v1/bootstrap') {
                 $clients = [];
@@ -98,87 +97,70 @@ final class HttpApi
             [$file,$type] = $assets[$path];
             return new Response(200, self::headers() + ['Content-Type'=>$type], $method === 'HEAD' ? '' : file_get_contents(dirname(__DIR__) . '/public/' . $file));
         } catch (\Throwable $e) {
+            if ($routingPath) return self::routingFailure($e);
             if ($controlPath || $service || str_starts_with($path, '/api/v1/practice/')) return self::controlFailure($e);
             if ($e instanceof ControlError) return self::json(['error'=>$e->getMessage()],$e->getCode());
             return self::failure($e);
         }
     }
-    private function control(ServerRequestInterface $request,?array $clients,bool $service): Response|PromiseInterface
+    private function control(ServerRequestInterface $request, bool $service): Response|PromiseInterface
     {
-        $business=false;
-        try {
-            $path=$request->getUri()->getPath();$method=$request->getMethod();
-            if ($path==='/api/v1/telephony/overview') {
-                if ($method!=='GET') throw new ControlError('method_not_allowed');
-                return self::json($this->runtime->overview($request->getHeaderLine('X-Kienzlefon-Display') === '1'));
-            }
-            if ($path === '/api/v1/extension-routing/workplaces') {
-                if (!$service) throw new ControlError('unauthenticated');
-                if ($method !== 'GET') throw new ControlError('method_not_allowed');
-                return $this->runtime->routingWorkplaces()->then(self::json(...), self::controlFailure(...));
-            }
-            if (!$service && $this->runtime->protectedTelephony()) throw new ControlError('client_forbidden');
-            return $this->controlBound($request,$clients,$service);
-        } catch (\Throwable $e) { return self::controlFailure($e); }
-    }
-
-    private function controlBound(ServerRequestInterface $request, ?array $clients, bool $service): Response|PromiseInterface
-    {
-        $business = false;
-        try {
-            $path = $request->getUri()->getPath();
-            $method = $request->getMethod();
-            $unified = ($this->runtime->config['telephony_control']['mode'] ?? '') === 'unified';
-            $paired = $service && ($unified || ($this->runtime->config['telephony_control']['routing_token_file'] ?? '') !== '');
-            if ($service && !$paired) {
-                $clients = array_values(array_filter($clients, fn($id) => isset($this->runtime->config['clients'][$id])));
-            }
-            if (preg_match('~^/api/v1/extension-routing/requests/([^/]+)$~D',$path,$m)) {
-                if ($method!=='GET') throw new ControlError('method_not_allowed');
-                $business=true;
-                if ($paired) {
-                    return $this->withWorkplace($request, null,
-                        fn($client, $pbx) => self::json($this->runtime->routingGet($m[1], [$client], $pbx)));
-                }
-                return self::json($this->runtime->routingGet($m[1],$clients));
-            }
-            if ($path!=='/api/v1/extension-routing') throw new ControlError('not_found');
-            if ($method!=='POST') throw new ControlError('method_not_allowed');
-            if (!$service && !hash_equals($this->token,$request->getHeaderLine('X-Kienzlefon-Token'))) throw new ControlError('csrf_failed');
-            if (strtolower(trim(explode(';',$request->getHeaderLine('Content-Type'))[0]))!=='application/json') throw new ControlError('json_required');
-            $body=(string)$request->getBody();if(strlen($body)>8192)throw new ControlError('payload_too_large');
-            try { $input=json_decode($body,true,16,JSON_THROW_ON_ERROR); } catch(\Throwable) { throw new ControlError('invalid_request'); }
-            if (!is_array($input)||array_is_list($input)) throw new ControlError('invalid_request');
-            $business=true;
-            $submit = fn($scope, $pbx) => $this->runtime->routingSubmit($input, $scope, $pbx)->then(static function($result){
-                $state=$result['request']['state'];
-                $status=$state==='applied'?200:(in_array($state,['accepted','applying','unknown'],true)?202:ControlError::statusFor($result['error']['code']));
-                return self::json($result,$status);
-            },static fn($e)=>self::controlFailure($e,true));
-            if ($paired) {
-                $command = TelephonyContract::command($input);
-                return $this->withWorkplace($request, $command['client_id'], fn($client, $pbx) => $submit([$client], $pbx));
-            }
-            return $submit($clients, null);
-        } catch(\Throwable $e) { return self::controlFailure($e,$business); }
-    }
-    /** Only called after authenticating the practice App server. It attests its server-side session. */
-    private function withWorkplace(ServerRequestInterface $request, ?string $commandClient, callable $run): PromiseInterface
-    {
-        $client = $request->getHeaderLine('X-Kienzlefon-Workplace');
+        $path = $request->getUri()->getPath();
+        $method = $request->getMethod();
+        if ($path === '/api/v1/telephony/overview') {
+            if ($method !== 'GET') throw new ControlError('method_not_allowed');
+            return self::json($this->runtime->overview($request->getHeaderLine('X-Kienzlefon-Display') === '1'));
+        }
+        if (!$service) throw new ControlError('unauthenticated');
+        $base = '/api/v2/extension-routing';
+        if (!str_starts_with($path, $base)) throw new ControlError('not_found');
+        if ($request->hasHeader('X-Kienzlefon-Workplace') || $request->getUri()->getQuery() !== '') {
+            throw new ControlError('invalid_request');
+        }
+        $access = $path === $base.'/access';
         $pbx = $request->getHeaderLine('X-Kienzlefon-Pbx-Id');
-        if ($pbx !== $this->runtime->config['telephony_control']['pbx_id'] || !TelephonyContract::valid('ClientId', $client)
-            || ($commandClient !== null && $client !== $commandClient)) throw new ControlError('client_forbidden');
-        return $this->runtime->routingWorkplaces()->then(static function ($scope) use ($client, $pbx, $run) {
-            if (!$scope['remote_enabled']) throw new ControlError('global_disabled');
-            if ($scope['mode'] === 'selected' && !in_array($client, $scope['client_ids'], true)) throw new ControlError('client_forbidden');
-            return $run($client, $pbx);
-        })->then(null, static fn($e) => self::controlFailure($e, true));
+        if ((!$access || $request->hasHeader('X-Kienzlefon-Pbx-Id'))
+            && ($pbx === '' || $pbx !== $this->runtime->config['telephony_control']['pbx_id'])) {
+            throw new ControlError('routing_forbidden');
+        }
+        $routing = $this->runtime->routing();
+        if ($access) {
+            if ($method !== 'GET') throw new ControlError('method_not_allowed');
+            return $routing->access()->then(self::json(...), self::routingFailure(...));
+        }
+        if (preg_match('~^/api/v2/extension-routing/requests/([^/]+)$~D', $path, $m)) {
+            if ($method !== 'GET') throw new ControlError('method_not_allowed');
+            return $routing->get($m[1])->then(self::json(...), self::routingFailure(...));
+        }
+        if ($path !== $base) throw new ControlError('not_found');
+        if ($method !== 'POST') throw new ControlError('method_not_allowed');
+        if (strtolower(trim(explode(';',$request->getHeaderLine('Content-Type'))[0])) !== 'application/json') {
+            throw new ControlError('json_required');
+        }
+        $body = (string)$request->getBody();
+        if (strlen($body)>8192) throw new ControlError('payload_too_large');
+        try { $input = json_decode($body,true,8,JSON_THROW_ON_ERROR); }
+        catch (\JsonException) { throw new ControlError('invalid_request'); }
+        if (!is_array($input)) throw new ControlError('invalid_request');
+        return $routing->submit($input)->then(static function ($result) {
+            $state = $result['request']['state'];
+            $status = match ($state) {
+                'applied' => 200,
+                'accepted','applying','unknown' => 202,
+                default => ControlError::statusFor($result['error']['code']),
+            };
+            return self::json($result,$status);
+        },self::routingFailure(...));
     }
-    private static function controlFailure(\Throwable $e,bool $command=false): Response
+    private static function routingFailure(\Throwable $e): Response
+    {
+        if (!$e instanceof ControlError) $e = new ControlError('state_unavailable');
+        return self::json(['schema_version'=>2,'request'=>null,'error'=>$e->payload()],$e->getCode());
+    }
+    private static function controlFailure(\Throwable $e): Response
     {
         if (!$e instanceof ControlError) $e=new ControlError($e instanceof \InvalidArgumentException?'invalid_request':'state_unavailable');
-        return self::json(($command?['request'=>null]:[])+['error'=>$e->payload()],$e->getCode());
+        return self::json(['error'=>$e->payload()],$e->getCode());
     }
     public static function allowedAddress(string $address, array $networks): bool
     {

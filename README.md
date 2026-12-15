@@ -4,15 +4,15 @@
 
 Anrufer erkennen, Gespräche und Warteschlangen überblicken, direkt wählen und die passende T2med-Akte öffnen: kienzlefon-t2med verbindet Asterisk mit T2med über eine zentrale Middleware.
 
-**Version 1.8.1 · von Dr. Thomas Kienzle** · [MIT-Lizenz](LICENSE) · [Änderungen](CHANGELOG.md)
+**Version 1.8.2 · von Dr. Thomas Kienzle** · [MIT-Lizenz](LICENSE) · [Änderungen](CHANGELOG.md)
 
 [Installation](docs/INSTALLATION.md) · [FHIR und T2med-Aufruf](docs/FHIR.md) · [Bedienung und Weblinks](docs/WEB.md) · [Desktop-Clients](docs/CLIENTS.md) · [Asterisk](docs/AMI_DIALPLAN.md)
 
 [Anrufe heute und Wege-Statistik: Einrichtung und App-Schnittstelle](docs/ANRUFSTATISTIK.md)
 
-[Normal/ROT und Live-Zahlen einrichten](docs/TELEFONIE-STEUERUNG.md) – Middleware umgesetzt; Anlagen-Control-Dienst und App separat bereitstellen.
+[Normal/ROT und Live-Zahlen einrichten](docs/TELEFONIE-STEUERUNG.md)
 
-[Gemeinsamer Telefonievertrag v1](docs/telefonie-v1/README.md) – Umsetzungsgrundlage für Kienzlefon, Middleware und App.
+[Gemeinsamer Telefonievertrag v1](docs/telefonie-v1/README.md) – Datenformat der bisherigen Übersicht und Anrufzahlen.
 
 > Seit Version 1.6.0 verwendet der Middleware-Server für den Telefonbuchimport Kienzlefon Connect mit dem T2med-API-Key für Kienzlefon. [FHIR einrichten](docs/FHIR.md)
 >
@@ -32,7 +32,7 @@ Die Kompaktansicht zeigt eigene Gespräche und Wartende. Nebenstellen stehen als
 
 Der Pfeil **↪** am eigenen verbundenen Gespräch öffnet die Vermittlung zu einer Nebenstelle oder externen Nummer, direkt oder mit Rückfrage.
 
-Mit **Kienzlefon ab 3.2** laufen Gespräche, Nebenstellen, Live-Zähler, Rufgruppen und Anrufstatistik über einen einzigen Control-v2-Zugang. Die Verbindung funktioniert lokal und über das Praxisnetz oder VPN. Die App spricht nur mit der Middleware. Nach der Dienstfreigabe kann jeder angemeldete Benutzer sein Telefon aus dem aktuellen Fon-Verzeichnis wählen. Für die [freie Telefonwahl](docs/TELEFONIE-3.2-APP.md) genügt die logische Nummer. GDT und Rufgruppenrechte bleiben getrennt.
+Mit **Kienzlefon ab 3.2** laufen Gespräche, Nebenstellen, Live-Zähler, Rufgruppen und Anrufstatistik über einen einzigen Control-v2-Zugang. Die Verbindung funktioniert lokal und über das Praxisnetz oder VPN. Die App spricht nur mit der Middleware. Nach der Dienstfreigabe kann jeder angemeldete Benutzer sein Telefon aus dem aktuellen Fon-Verzeichnis wählen. Für die [freie Telefonwahl](docs/TELEFONIE-3.2-APP.md) genügt die logische Nummer. Für [Normal und ROT](docs/TELEFONIE-STEUERUNG.md) gilt ab Kienzlefon 3.2.3, Middleware 1.8.2 und Praxis-App 3.9.9 das Recht der gekoppelten Installation. Jeder angemeldete App-Nutzer kann im erlaubten Umfang schalten, auch ohne Telefonwahl oder GDT-Ziel. Dafür müssen Fon, Middleware und App den neuen Rufgruppenvertrag unterstützen.
 
 Bei **300 Hausbesuch** ruft Fon zuerst das Handy an und wählt nach der Netzannahme unmittelbar das Ziel mit der Praxisnummer. Die private Mobilnummer bleibt in Fon. [Einrichtung und Umstellung](docs/INSTALLATION.md#freie-telefonwahl-mit-kienzlefon-32)
 
@@ -72,7 +72,7 @@ Die Middleware unterstützt die [Modulschnittstelle 1 des Kienzle-Universalinsta
 
 ## Aktualisieren und Demo
 
-Das [Update von 1.5.8 auf 1.8.1](docs/INSTALLATION.md#update-von-158-auf-181) ist direkt möglich. Für die App-Telefonie mit Kienzlefon 2.7 zuerst Kienzlefon auf 3.2.2 aktualisieren und nach dem Middleware-Update Control v2 einrichten.
+[Direktes Update auf 1.8.2](docs/INSTALLATION.md#update-auf-182) · Wer Normal und ROT in der App schaltet, sollte vor dem Update die Verfügbarkeit aller drei kompatiblen Pakete prüfen. Die bestehende Control-v2-Kopplung bleibt erhalten.
 
 ```sh
 git pull --ff-only

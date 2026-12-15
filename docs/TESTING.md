@@ -2,11 +2,15 @@
 
 Automatisierte Tests verwenden fiktive Daten sowie lokale AMI-, APS- und FHIR-Testserver. Sie kontaktieren keine Praxisserver, öffnen keine echte Akte und lösen keinen echten Anruf aus.
 
+## Rufgruppen pro Installation
+
+`tests/integration/test_routing_pairing.py` verwendet den lokalen Fon-Dienst mit simulierten Warteschlangen. `tests/php/unified.php` deckt zusätzlich fehlende Antworten, Neustart, veraltete Daten, falsche Anlagen und Mischstände ab. Der gemeinsame Test `directory32_integration.py` liegt im App-Projekt.
+
 ## Modulschnittstelle 1
 
 `tests/installer/test_module.py` prüft den öffentlichen Einstieg, die lesende Bestandserkennung, Rollen, Voraussetzungen, Prüfsummen und die Reihenfolge der Planschritte. Bei vorhandenem Nachbarprojekt prüft zusätzlich der Originalcode des Universalinstallers Manifest, Status, Argumente und Abschluss. `test_module_flow.py` führt den Bash-Einstieg in einem temporären Dateisystem mit simulierten Linux-Diensten aus. `test_rollback.py` prüft auch einen Abbruch während der Wiederherstellung und den Schutz bereits pausierter Dienste. Die Tests erzeugen kein Auslieferungsarchiv. Der gesonderte Test `test_package.py` ruft den Paketbau auf.
 
-Zur praktischen Abnahme auf einem Linux-Testserver nach jedem Schritt `--status` mit `/var/lib/kienzle/t2med.json` abgleichen. Auch aktive Kanäle mit laufendem Fax, abgebrochene Aktualisierung, pausierten Dienst und einen Rückfall nach fehlerhaftem Start prüfen. Die Praxis-App in einer echten Sitzung am zugeordneten Arbeitsplatz testen. Im bisherigen Modus bei der 300 die Arbeitsplatzkennung überprüfen.
+Zur praktischen Abnahme auf einem Linux-Testserver nach jedem Schritt `--status` mit `/var/lib/kienzle/t2med.json` abgleichen. Auch aktive Kanäle mit laufendem Fax, abgebrochene Aktualisierung, pausierten Dienst und einen Rückfall nach fehlerhaftem Start prüfen. In zwei angemeldeten App-Sitzungen ohne eigene Telefonwahl und GDT-Ziel die 300 für Normal und ROT an- und abmelden. Anschließend den Schutz des letzten Mitglieds und den Entzug des Dienstrechts auch beim Ergebnisabruf prüfen.
 
 ## Freie Telefonwahl ab Fon 3.2
 

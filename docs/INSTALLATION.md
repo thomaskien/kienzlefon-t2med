@@ -4,31 +4,35 @@
 
 FHIR ist die Standardquelle. APS wird nur verwendet, wenn `patients.provider = "aps"` ausdrücklich gesetzt ist; es gibt keinen automatischen Rückfall.
 
-## Update von 1.5.8 auf 1.8.1
+## Update auf 1.8.2
 
-**Die Middleware kann direkt von 1.5.8 auf 1.8.1 aktualisiert werden.** Eine Zwischenversion ist nicht erforderlich. Für die App-Telefonie mit Kienzlefon gilt folgende Reihenfolge.
+**Die Middleware lässt sich direkt von 1.5.8 oder 1.8.1 aktualisieren.** [Paket und Prüfsumme für 1.8.2](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.2) herunterladen und im Universalinstaller auswählen. Beim direkten Aufruf im entpackten Verzeichnis `t2med` den Befehl `sudo bash installer/install.sh --update` verwenden. Die bestehende Control-v2-Kopplung und die GDT-Ziele bleiben erhalten.
 
-1. Bei einer Anlage mit Kienzlefon 2.7 zuerst [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) einspielen. Den bisherigen Zugang vorerst aktiv lassen.
-2. Im Universalinstaller die Middleware mit dem [Paket 1.8.1](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.1) aktualisieren. Beim direkten Aufruf im entpackten Verzeichnis `t2med` den Befehl `sudo bash installer/install.sh --update` verwenden. Das Softwareupdate übernimmt die vorhandenen Einstellungen.
-3. Für die freie Telefonwahl in der [Praxis-App](TELEFONIE-3.2-APP.md) anschließend im Fon-Webadmin die App-Telefonie freigeben. Bei einer bisherigen AMI-Anbindung einen [Control-v2-Zugang mit Einmalcode einrichten](#control-v2-einrichten-und-prüfen). Dazu im entpackten Verzeichnis `sudo bash installer/install.sh --konfigurieren` aufrufen und **4 · Kienzlefon verbinden** wählen.
-4. In der Praxis-App die Nebenstellenübersicht prüfen, ein eigenes Telefon auswählen und einen Testanruf durchführen. Alte Zugänge erst nach erfolgreicher Prüfung im Fon-Webadmin stilllegen.
+**Wer Normal und ROT aus der Praxis-App schaltet**, sollte vor dem ersten Update prüfen, ob alle drei kompatiblen Pakete vorliegen. Die Schaltung bleibt bei gemischten Ständen gesperrt. Die persönliche Telefonwahl ist davon unabhängig. Für den gemeinsamen Umstieg gilt folgende Reihenfolge.
+
+1. Kienzlefon auf mindestens 3.2.3 aktualisieren. Im Fon-Webadmin unter **T2med · Control v2** das Dienstrecht für Rufgruppen und die zentrale Fernsteuerung prüfen. Wer bisher eine AMI-Anbindung verwendet, lässt diese bis zur bestätigten Übernahme aktiv.
+2. Die Middleware wie oben beschrieben auf 1.8.2 aktualisieren. Bei einer bisherigen AMI-Anbindung anschließend [Control v2 einrichten](#control-v2-einrichten-und-prüfen).
+3. Die Praxis-App für [Rufgruppen pro Installation](TELEFONIE-STEUERUNG.md) auf mindestens 3.9.9 aktualisieren.
+4. In der Praxis-App Normal und ROT ohne eigene Telefonwahl prüfen. Für den Telefonietest ein Telefon auswählen und einen Testanruf durchführen. Alte Zugänge erst nach erfolgreicher Prüfung im Fon-Webadmin stilllegen.
+
+**Geänderte Berechtigung** · Die alten Bedienerlisten entfallen. Bei erteiltem Dienstrecht `routing` dürfen alle angemeldeten App-Nutzer im von der Anlage erlaubten Umfang schalten. Dies gilt auch für früher leere oder eingeschränkte Listen. Ohne Dienstrecht bleibt die Schaltung gesperrt.
 
 ## Freie Telefonwahl mit Kienzlefon 3.2
 
-Für die gemeinsame Neueinrichtung [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) mit T2med-Anbindung und eine [kompatible Praxis-App](TELEFONIE-3.2-APP.md) verwenden. Bei getrennten Rechnern prüft die Middleware die Verbindung zu Fon über das Netzwerk.
+Für die freie Telefonwahl mindestens [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2) mit T2med-Anbindung und eine [kompatible Praxis-App](TELEFONIE-3.2-APP.md) verwenden. Bei getrennten Rechnern prüft die Middleware die Verbindung zu Fon über das Netzwerk.
 
 **Neue Verbindung**
-Im Fon-Webadmin die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Bind-IP, Quell-IP, Ziel und gegebenenfalls Zertifikat wie unten beschrieben prüfen. Eine neue Kopplung fordert immer den Verzeichnismodus an. Das GDT-Menü darf leer bleiben. Für das Schalten von Normal und ROT nur die dafür vorgesehenen Bedienerkennungen eingeben. Mit Enter bleibt eine neue Liste leer. Im Betrieb entscheidet Fon über die wirksamen Rechte. Neue Telefone ausschließlich in Fon anlegen.
+Im Fon-Webadmin die App-Telefonie für aktuelle und künftige Nebenstellen freigeben. Bind-IP, Quell-IP, Ziel und gegebenenfalls Zertifikat wie unten beschrieben prüfen. Eine neue Kopplung fordert immer den Verzeichnismodus an. Das GDT-Menü darf leer bleiben. Für [Normal und ROT](TELEFONIE-STEUERUNG.md) das Dienstrecht `routing` und die Fernsteuerung in Fon prüfen. Neue Telefone ausschließlich in Fon anlegen.
 
 **Vorhandener Control-v2-Zugang**
 
 Ist die freie Telefonwahl bereits aktiv, bleiben Dienstzugang und Schlüssel erhalten. Eine erneute Kopplung entfällt.
 
-Bei alten Telefonzuordnungen zuerst Kienzlefon auf 3.2.2 und anschließend die Middleware auf 1.8.1 aktualisieren. In Fon die App-Telefonie für die betreffende Installation erlauben und speichern. In der Middleware `--konfigurieren` und Menüpunkt **4** wählen. Die Middleware prüft den bisherigen Zugang, das Verzeichnis und den Status einer Nebenstelle, ohne ein Gespräch auszulösen. Bei freier Anlage innerhalb von fünf Minuten bestätigen. Bei Ablehnung bleibt der Dienstzugang erhalten und die Telefonaktionen bleiben gesperrt. Bei Antwortverlust liest der Installer den wirksamen Modus erneut. Falls der Status unklar bleibt, die Verbindung prüfen und den Menüpunkt erneut aufrufen. Ein automatischer Rückwechsel ist ausgeschlossen.
+Bei alten Telefonzuordnungen zuerst Fon und anschließend die Middleware auf den jeweiligen aktuellen Stand bringen. In Fon die App-Telefonie für die betreffende Installation erlauben und speichern. In der Middleware `--konfigurieren` und Menüpunkt **4** wählen. Die Middleware prüft den bisherigen Zugang, das Verzeichnis und den Status einer Nebenstelle, ohne ein Gespräch auszulösen. Bei freier Anlage innerhalb von fünf Minuten bestätigen. Bei Ablehnung bleibt der Dienstzugang erhalten und die Telefonaktionen bleiben gesperrt. Bei Antwortverlust liest der Installer den wirksamen Modus erneut. Falls der Status unklar bleibt, die Verbindung prüfen und den Menüpunkt erneut aufrufen. Ein automatischer Rückwechsel ist ausgeschlossen.
 
-Zur Diagnose zeigt `GET /control/v2/connection` den Stand der Umstellung. Bei `phone_access.mode = "legacy"` steht der Wechsel noch aus. In `clients` sind nur Rufgruppenrechte mit `extension: ""` und `permissions: ["routing"]` zulässig.
+Zur Diagnose zeigt `GET /control/v2/connection` den Stand der Umstellung. Bei `phone_access.mode = "legacy"` steht der Wechsel noch aus.
 
-Im aktiven Verzeichnismodus lässt Enter die Rufgruppenkennungen unverändert. Eine ausdrückliche Neuanforderung ersetzt die Liste. Rechteerweiterungen in Fon prüfen. GDT-Ziele dürfen weiter benannte Kennungen besitzen. Für die Zustellung zählt die am Rechner in T2med gewählte Nebenstelle. Bei fehlender oder mehrdeutiger Zuordnung bleibt nur der Aktenaufruf gesperrt.
+GDT-Ziele dürfen weiter benannte Kennungen besitzen. Für die Zustellung zählt die am Rechner in T2med gewählte Nebenstelle. Bei fehlender oder mehrdeutiger Zuordnung bleibt nur der Aktenaufruf gesperrt.
 
 **Vorhandene Socket- oder AMI-Kopplung**
 Einen eigenen Control-v2-Zugang mit Einmalcode vorbereiten und die neue Betriebsart auswählen. Den Altzugang wie unten beschrieben erst nach erfolgreicher Übernahme gesondert in Fon stilllegen.
@@ -43,7 +47,7 @@ Für eine eigenständige Einrichtung mit Fon im Installer **7** wählen oder `su
 2. In der Middleware die lokale Bind-IP für den App-Dienst auf Port 8766 festlegen. Diese Adresse muss für die App erreichbar sein. Bei einem entfernten App-Server dessen Quell-IP über `--app-source-ip` freigeben. Die Adresse für die App und die Verbindung zur Anlage werden getrennt verwaltet.
 3. Das Ziel von Fon eingeben, etwa `https://10.10.0.5:8767`. Für die ausgehende Verbindung eine lokale Quell-IP wählen oder mit `auto` die Routenauswahl des Systems nutzen. Die am Fon-Server sichtbare Quell-IP muss freigegeben sein. Der SHA-256-Fingerabdruck aus dem Fon-Webadmin besteht aus 64 kleinen Hexzeichen. Bei TLS prüft die Middleware das vollständige Zertifikat vor dem ersten HTTP-Aufruf. HTTP ist ausschließlich auf Loopback zulässig.
 4. Den Einmalcode verdeckt eingeben. Die Middleware speichert ihr zufälliges Diensttoken vor dem Einlösen dauerhaft in `/etc/kienzlefon-t2med/fon.token` mit Modus 0600. Fon bekommt bei der Kopplung dessen Hash. Bei Antwortverlust die Einrichtung wiederholen. Die Middleware prüft den bestehenden Zugang zuerst. Schlüssel und Codes gehören weder in URLs noch in Befehlsargumente oder in die App.
-5. Die Anlagenkennung, Installationskennung, wirksamen Telefonrechte und eventuelle offene Rufgruppenfreigaben prüfen. Nach Freigabe bietet die App alle aktuellen Nebenstellen an. Jede Person wählt ihr Telefon selbst.
+5. Die Anlagenkennung, Installationskennung, wirksamen Telefonrechte und das Dienstrecht für Rufgruppen prüfen. Nach Freigabe bietet die App alle aktuellen Nebenstellen an. Jede Person wählt ihr Telefon selbst.
 
 **Prüfen und umstellen**
 
@@ -119,13 +123,13 @@ Bei einem Fehler stellt der Installer den bisherigen Programmstand, die gesicher
 Ein Aufrufer kann die T2med-Middleware auf dem Fon-Server oder auf einem separaten Linux-Rechner einrichten. Ein Release- und ein unveröffentlichter Entwicklungsstand verwenden denselben lokalen Quellbaum. Das Paket auf macOS oder Linux im Wurzelverzeichnis des gewünschten Stands bauen. Das Ausgabeverzeichnis muss existieren.
 
 ```sh
-bash scripts/pack.sh --output /absoluter/pfad/t2med-1.8.1.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/t2med-1.8.2.tar.gz
 ```
 
 Die Dateiliste in `installer/package-files.sh` bestimmt den Paketinhalt. Neue Programmdateien dort ergänzen. Der Bau übernimmt den aktuellen Dateiinhalt einschließlich uncommitteter Änderungen. Der Kombi-Installer erwartet in `libexec/SHA256SUMS` ausschließlich die beiden Importer. Der Paketbau und der Middleware-Installer prüfen zusätzlich beide Connect-Programme gegen `libexec/SHA256SUMS.connect`. Auf dem Zielrechner in ein neues Verzeichnis entpacken und den Inhalt prüfen.
 
 ```sh
-tar -xzf /absoluter/pfad/t2med-1.8.1.tar.gz
+tar -xzf /absoluter/pfad/t2med-1.8.2.tar.gz
 cd t2med
 bash installer/install.sh --dry-run
 ```
@@ -254,4 +258,4 @@ sudo bash installer/install.sh --konfigurieren --with-app-telephony
 
 Die Middleware verwendet die von Fon bestätigte Anlagen- und Installationskennung. Der Einmalcode ist nur für die erste Verbindung oder eine ausdrücklich gewählte Reparatur erforderlich. Das Einrichten von GDT-Zielen und das Anlegen neuer Nebenstellen erfordern keine erneute Kopplung. Der dauerhafte Zugang liegt ausschließlich auf dem Middleware-Server.
 
-Für eine App auf einem anderen Rechner beim Middleware-Setup `--app-source-ip <private-IP-des-App-Servers>` verwenden. Der konfigurierte HTTP-Listener, seine erlaubten Hosts und das Praxisnetz/VPN müssen vom App-Server aus erreichbar sein. Dem dortigen App-Installer die private Basis-URL und den Wert der in `app_access.token_file` bezeichneten Schlüsseldatei über den geschützten Administrationsweg bereitstellen. Der App-Installer akzeptiert den Schlüssel über eine verdeckte Eingabe oder `--token-file`. Eine leere Liste von `allowed_clients` erlaubt die Übersicht. Für Schaltvorgänge gelten die zusätzlich eingerichteten Arbeitsplatz- und Anlagenrechte.
+Für eine App auf einem anderen Rechner beim Middleware-Setup `--app-source-ip <private-IP-des-App-Servers>` verwenden. Der konfigurierte HTTP-Listener, seine erlaubten Hosts und das Praxisnetz/VPN müssen vom App-Server aus erreichbar sein. Dem dortigen App-Installer die private Basis-URL und den Wert der in `app_access.token_file` bezeichneten Schlüsseldatei über den geschützten Administrationsweg bereitstellen. Der App-Installer akzeptiert den Schlüssel über eine verdeckte Eingabe oder `--token-file`. Rufgruppenrechte gelten für die gesamte gekoppelte Installation. Bisherige Listen schränken dieses Recht nach dem Update nicht mehr ein.

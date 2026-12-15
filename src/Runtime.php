@@ -397,19 +397,10 @@ final class Runtime
         if ($display) $overview['ai_enabled'] = $this->control->aiEnabled();
         return $overview;
     }
-    public function routingWorkplaces(): PromiseInterface
+    public function routing(): InstallationRouting
     {
-        return $this->control->workplaces()->then(function ($scope) {
-            if ($this->link !== null) {
-                $allowed = $this->link->routingClients();
-                $scope['client_ids'] = $scope['mode'] === 'all' ? $allowed : array_values(array_intersect($scope['client_ids'],$allowed));
-                $scope['mode'] = 'selected';
-            }
-            return $scope;
-        });
+        return $this->control->routing();
     }
-    public function routingSubmit(array $input,?array $clients=null,?string $pairedPbx=null): PromiseInterface { return $this->control->submit($input,$clients,$pairedPbx); }
-    public function routingGet(string $id,?array $clients=null,?string $pairedPbx=null): array { return $this->control->get($id,$clients,$pairedPbx); }
     public function transfer(array $input): PromiseInterface
     {
         if ($this->protectedTelephony()) throw new ControlError('not_supported');

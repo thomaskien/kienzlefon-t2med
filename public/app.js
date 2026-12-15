@@ -423,39 +423,23 @@ async function cleanupOutgoing() {
   catch(e) { toast(e.message,true); }
   finally { outgoingActions.delete(key); renderOutgoing(); }
 }
-// Rufgruppen: display only confirmed state; writes have a durable, unique request ID.
-let controlReceived = 0, controlTransport = 0, controlOffline = true, routingPolling = false;
-const routingPending = new Map();
-try { for (const job of JSON.parse(sessionStorage.getItem('kienzlefon.routingPending') || '[]')) {
-  if (/^[a-f0-9-]{36}$/.test(job.request_id) && ['normal','specialist'].includes(job.route) && /^\d{1,12}$/.test(job.extension)) routingPending.set(job.request_id,job);
-} } catch {}
-function saveRouting() { try { sessionStorage.setItem('kienzlefon.routingPending',JSON.stringify([...routingPending.values()])); } catch {} }
+// The monitor displays confirmed group membership. Only the authenticated app proxy can change it.
+let controlReceived = 0, controlTransport = 0, controlOffline = true;
 function controlAge(age) { return typeof age === 'number' ? age + controlTransport + Math.max(0,performance.now() - controlReceived) : Infinity; }
 function controlFresh(part) { return !controlOffline && part && (part.status === 'current' || part.available === true) && controlAge(part.age_ms) < 10000; }
 function extensionFresh(ext) { return latestData?.schema_version !== 1 || (!controlOffline && controlAge(ext.state_age_ms) < 10000); }
-const routingReasons = {last_member:'Der letzte Teilnehmer bleibt eingeschaltet.',admin_locked:'Administrativ gesperrt.',not_eligible:'Für diese Nebenstelle nicht freigegeben.',global_disabled:'Fernbedienung administrativ gesperrt.',route_unavailable:'Rufgruppe nicht verfügbar.',not_supported:'Steuerung noch nicht eingerichtet.',state_unknown:'Kein aktueller bestätigter Zustand.'};
-function routingReason(ext,route) {
-  if (monitorOnly) return 'Rufgruppen in der Praxis-App schalten.';
-  if (!clients.some(c => c.id === $('client').value)) return 'Zuerst einen Arbeitsplatz wählen.';
-  if ([...routingPending.values()].some(j => j.extension === ext.id && j.route === route)) return 'Auftrag offen · Ergebnis wird geprüft.';
-  if (!controlFresh(latestData?.routing_control) || typeof ext.routing?.[route] !== 'boolean') return 'Kein aktueller bestätigter Zustand.';
-  const direction = ext.routing[route] ? 'disable' : 'enable', permission = ext.routing.permissions?.[route];
-  return permission?.['can_' + direction] === true ? '' : (routingReasons[permission?.[direction + '_reason']] || 'Administrativ nicht freigegeben.');
-}
 function routingCard(button,ext,small) {
   const card = el('div',small ? 'routing-card compact-routing-card' : 'routing-card'); card.dataset.key = ext.id;
   card.append(button);
   const row = el('div','routing-options');
   for (const [route,name] of [['normal','Normal'],['specialist','ROT']]) {
-    const label = el('label'), input = el('input'), reason = routingReason(ext,route);
+    const label = el('label'), input = el('input');
     input.type = 'checkbox'; input.dataset.routingExtension = ext.id; input.dataset.routingRoute = route;
     const known = controlFresh(latestData?.routing_control) && typeof ext.routing?.[route] === 'boolean';
-    input.checked = known && ext.routing[route]; input.indeterminate = !known; input.disabled = Boolean(reason);
-    input.setAttribute('aria-label',`${name} · Nebenstelle ${ext.id}`); label.title = reason || `${name} ${input.checked ? 'ausschalten' : 'einschalten'}`;
+    input.checked = known && ext.routing[route]; input.indeterminate = !known; input.disabled = true;
+    input.setAttribute('aria-label',`${name} · Nebenstelle ${ext.id}`); label.title = known ? 'Rufgruppen in der Praxis-App schalten.' : 'Kein aktueller bestätigter Zustand.';
     label.append(input,el('span',null,name)); row.append(label);
   }
-  const pending = [...routingPending.values()].some(j => j.extension === ext.id);
-  if (pending) { const note = el('span','routing-pending','Abgleich …'); note.setAttribute('role','status'); row.append(note); }
   card.append(row); return card;
 }
 function renderControlCounters() {
@@ -471,44 +455,6 @@ function renderControlCounters() {
     n.title = known ? [...today.routes.map(r => `${r.label}: ${r.incoming_calls}`),`Ohne erfassten Weg: ${today.unclassified_calls}`,'Mehrere Wege pro Anruf möglich',...(today.status === 'partial' ? ['Ungefährer Wert; Erfassung nicht durchgehend'] : [])].join('\n') : 'Tagesstatistik nicht verfügbar';
   }
 }
-function finishRouting(result) {
-  const job = result?.request;
-  if (!job || !routingPending.has(job.request_id)) return;
-  if (['applied','rejected','expired'].includes(job.state)) {
-    routingPending.delete(job.request_id); saveRouting();
-    toast(job.state === 'applied' ? (demo ? 'Demo: Rufgruppe geändert.' : 'Rufgruppe geändert.') : (job.error?.message || 'Änderung nicht angewendet.'),job.state !== 'applied');
-  }
-}
-async function pollRouting() {
-  if (routingPolling || !routingPending.size) return;
-  routingPolling = true;
-  try {
-    for (const job of [...routingPending.values()]) {
-      try { finishRouting(await api('/api/v1/extension-routing/requests/' + job.request_id)); }
-      catch (e) {
-        // Unknown IDs are queried until their original deadline; never re-send POST.
-        if (e.status === 404 && Date.parse(latestData?.generated_at) > Date.parse(job.expires_at)) {
-          routingPending.delete(job.request_id); saveRouting(); toast('Auftrag nicht angenommen; Frist abgelaufen.',true);
-        }
-      }
-    }
-  } finally { routingPolling = false; if (latestData) render(latestData,false,false); }
-}
-async function changeRouting(input) {
-  const ext = latestData?.extensions.find(e => e.id === input.dataset.routingExtension), route = input.dataset.routingRoute;
-  if (!ext) return;
-  const reason = routingReason(ext,route); input.checked = ext.routing?.[route] === true;
-  if (reason) { toast(reason,true); return; }
-  const r = latestData.routing_control, command = {request_id:uuid(),client_id:selectedClient().id,extension:ext.id,route,member:!ext.routing[route],expected_revision:r.revision,pbx_epoch:r.pbx_epoch,expires_at:new Date(Date.parse(latestData.generated_at) + 30000).toISOString()};
-  routingPending.set(command.request_id,command); saveRouting(); render(latestData,false,false);
-  try { finishRouting(await api('/api/v1/extension-routing',command)); }
-  catch (e) {
-    if (e.status && e.status < 500) { routingPending.delete(command.request_id); saveRouting(); }
-    toast(e.message,true);
-  }
-  await poll();
-}
-document.addEventListener('change',e => { if (e.target.matches('input[data-routing-extension]')) changeRouting(e.target); });
 setInterval(() => {
   if (!latestData) return;
   // Do not refresh the receipt time here: expiry must work during a network stall.
@@ -522,7 +468,7 @@ setInterval(() => {
 async function poll() {
   if (polling) return;
   polling = true; clearTimeout(pollTimer);
-  try { const start = performance.now(), data = await api('/api/v1/telephony'); controlReceived = performance.now(); controlTransport = controlReceived - start; controlOffline = false; render(data); pollRouting(); }
+  try { const start = performance.now(), data = await api('/api/v1/telephony'); controlReceived = performance.now(); controlTransport = controlReceived - start; controlOffline = false; render(data); }
   catch { controlOffline = true; render({...latestData,ami_connected:false,stale:true,calls:[],queues:[],extensions:latestData?.extensions || [],outgoing:latestData?.outgoing || [],transfers:latestData?.transfers || []},true); }
   finally { polling = false; pollTimer = setTimeout(poll,document.hidden ? 15000 : 2000); }
 }

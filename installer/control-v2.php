@@ -76,7 +76,6 @@ function persistentToken(string $path): string
 
 function restrictByApp(array $config, array $policy): array
 {
-    $access = $config['app_access'];
     $pbx = $policy['pbx_id'] ?? '';
     if ($pbx !== '') {
         $old = $config['telephony_control']['pbx_id'];
@@ -85,44 +84,7 @@ function restrictByApp(array $config, array $policy): array
         }
         $config['telephony_control']['pbx_id'] = $pbx;
     }
-    $mode = $policy['workplace_mode'] ?? 'fon';
-    $rows = $policy['clients'] ?? [];
-    if (!in_array($mode,['fon','all','selected'],true) || !is_array($rows) || !array_is_list($rows)) {
-        throw new ConfigurationError('Ungültige Arbeitsplatzregel der App.');
-    }
-    if ($mode === 'selected' || $rows) {
-        $ids = [];
-        foreach ($rows as $item) {
-            if (!TelephonyContract::valid('ClientId',$item['id'] ?? null)) throw new ConfigurationError('Ungültige App-Kennung.');
-            $ids[] = $item['id'];
-        }
-        if ($access['workplace_mode'] === 'selected' || $access['allowed_clients']) {
-            $ids = array_intersect($ids,$access['allowed_clients']);
-        }
-        $config['app_access']['workplace_mode'] = 'selected';
-        $config['app_access']['allowed_clients'] = array_values(array_unique($ids));
-    }
     return $config;
-}
-
-/** Routing identities are an explicit policy, independent of the GDT destinations. */
-function routingIdentities(array $config, bool $existing): ?array
-{
-    $hint = $existing ? 'Enter behält die bisherigen Kennungen' : 'Enter für keine';
-    $answer = trim(prompt("Optionale Rufgruppen-Bediener für Normal/ROT, mit Leerzeichen trennen ($hint)"));
-    if ($answer === '') return $existing ? null : [];
-    $policy = $config['app_access'];
-    $selected = $policy['workplace_mode'] === 'selected' || $policy['allowed_clients'];
-    $rows = [];
-    foreach (array_unique(preg_split('/[\s,]+/',$answer)) as $id) {
-        if (!TelephonyContract::valid('ClientId',$id) || ($selected && !in_array($id,$policy['allowed_clients'],true))) {
-            throw new ConfigurationError('Rufgruppenkennung ungültig oder lokal gesperrt.');
-        }
-        $rows[] = ['client_id'=>$id,'extension'=>'','permissions'=>['routing']];
-    }
-    if (count($rows) > 512) throw new ConfigurationError('Zu viele Rufgruppenkennungen.');
-    if ($existing && !yesNoPrompt('Bisherige Rufgruppenanforderung durch diese Liste ersetzen',false)) return null;
-    return $rows;
 }
 
 function prepareUnified(string $path, string $tokenPath, string $policyPath, bool $configure): void
@@ -134,8 +96,6 @@ function prepareUnified(string $path, string $tokenPath, string $policyPath, boo
     if ($policyPath !== '') $config = restrictByApp($config,json_decode(file_get_contents($policyPath),true,16,JSON_THROW_ON_ERROR));
     $control = $config['telephony_control'];
     $control['enabled'] = true;
-    $control['routing_token_file'] = '';
-    $control['legacy_routing'] = false;
     $config['ami']['secret'] = '';
     if (!$old) $control['token_file'] = $tokenPath;
     if ($config['call_statistics']['enabled']) {
@@ -158,8 +118,6 @@ function prepareUnified(string $path, string $tokenPath, string $policyPath, boo
         $control['installation_id'] = '';
         $newPair = true;
         $pair = ['phone_access'=>['mode'=>'directory']];
-        $routing = routingIdentities($config,false);
-        if ($routing) $pair['clients'] = $routing;
         fwrite(STDERR,"Fon-Webadmin → Übersicht → T2med · Control v2. Nach dem Speichern der Netzwerkbindung „Neue Middleware verbinden“ öffnen, App-Telefonie erlauben und „Einmalcode erzeugen“ wählen.\n");
         $code = prompt('Einmalcode aus Kienzlefon (10 Minuten gültig)','',true);
         if (!preg_match('/^[0-9a-f]{32}$/D',$code)) throw new ConfigurationError('Ungültiges Codeformat.');
@@ -193,28 +151,17 @@ function prepareUnified(string $path, string $tokenPath, string $policyPath, boo
     $config = Config::validate($config);
     fwrite(STDERR,"Kienzlefon ".$connection['pbx_id']." · Installation ".$connection['installation_id']."\n");
     fwrite(STDERR,"Freigaben ".implode(', ',$connection['permissions'])."\n");
-    $sync = null;
     if ($mode === 'directory') {
         $rights = $connection['phone_access']['permissions'];
         fwrite(STDERR, $rights ? "Telefonwahl direkt aus Fon. Rechte ".implode(', ',$rights)."\n"
             : "App-Telefonie gesperrt. Freigabe und Leserecht in Fon prüfen.\n");
-        if (!$newPair && $configure && in_array('routing',$connection['permissions'],true)) {
-            $sync = routingIdentities($config,true);
-        }
     } elseif ($mode === 'legacy' && $configure && in_array('read',$connection['phone_access']['permissions'],true)) {
         if (!touch(dirname($path).'/control-upgrade')) throw new ConfigurationError('Umstellung konnte nicht vorbereitet werden.');
     } else {
         fwrite(STDERR,"App-Telefonie gesperrt. In Kienzlefon unter T2med · Control v2 freigeben und die Umstellung im Middleware-Installer bestätigen.\n");
     }
-    if ($sync !== null) {
-        $work = dirname($path);
-        if (file_put_contents($work.'/control-sync.json',json_encode(['revision'=>$connection['revision'],'clients'=>$sync],JSON_THROW_ON_ERROR)) === false) {
-            throw new ConfigurationError('Abgleich der Berechtigungen konnte nicht vorbereitet werden.');
-        }
-    }
     $status = waitFor((new UnifiedControl($config,static function(){}))->verify());
     if ($status['channels'] !== 0) throw new ConfigurationError('Gespräch oder Fax aktiv. Später erneut versuchen.',4);
-    if ($status['pending']) fwrite(STDERR,"In Fon noch zu prüfen: ".implode(', ',$status['pending'])."\n");
     writeTables($path,$config,['http','ami','telephony_control','call_statistics','app_access']);
 }
 
@@ -255,24 +202,9 @@ function activateDirectory(string $path): void
     fwrite(STDERR,"Freie Telefonwahl bestätigt. ".$verified['phones']." Telefone verfügbar.\n");
 }
 
-function syncUnified(string $path): void
-{
-    $config = Config::load($path);
-    $control = $config['telephony_control'];
-    $body = json_decode(file_get_contents(dirname($path).'/control-sync.json'),true,16,JSON_THROW_ON_ERROR);
-    CallContract::check(count($body) === 2 && CallContract::digest($body['revision'] ?? null)
-        && is_array($body['clients'] ?? null));
-    UnifiedControl::checkRouting($body['clients']);
-    $transport = new ControlTransport($control);
-    $reply = waitFor($transport->request('POST','/control/v2/connection',$body));
-    $connection = UnifiedControl::connection($reply,$control);
-    if ($connection['pending']) fwrite(STDERR,"In Fon noch zu prüfen: ".implode(', ',$connection['pending'])."\n");
-}
-
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     try {
         if ($argv[1] === 'activate') activateDirectory($argv[2]);
-        elseif ($argv[1] === 'sync') syncUnified($argv[2]);
         else prepareUnified($argv[2],$argv[3],$argv[4],$argv[5] === '1');
     } catch (ConfigurationError|\InvalidArgumentException $e) {
         fwrite(STDERR,$e->getMessage()."\n");

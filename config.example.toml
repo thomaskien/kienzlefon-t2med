@@ -86,16 +86,12 @@ tls_fingerprint = ""
 source_ip = ""
 base_url = "http://127.0.0.1:8767"
 token_file = "/etc/kienzlefon-t2med/control.token"
-routing_token_file = ""
-legacy_routing = false
 pbx_id = ""
 request_database = "/var/lib/kienzlefon-t2med/routing-requests.sqlite"
 
-# Serverseitiger App-Zugriff. Die Berechtigungen für GDT und Rufgruppen
-# legen kein Telefon fest. Die Auswahl erfolgt persönlich aus dem Fon-Verzeichnis.
+# Der App-Dienstzugang ist an das Quellnetz und die Anlage gebunden.
+# Rufgruppenrechte gelten für die Installation. GDT-Ziele stehen unter clients.
 [app_access]
 enabled = false
 token_file = "/etc/kienzlefon-t2med/app.token"
-allowed_clients = []
-workplace_mode = "fon"
 allowed_networks = ["127.0.0.1/32", "::1/128"]

@@ -10,7 +10,7 @@ class RollbackTests(ModuleFixture):
     def test_before_program_replace_and_stop(self):
         self.install()
         self.stage()
-        tx.arm("update", False, False, "", False, False)
+        tx.arm("update", False, False, "", False)
         self.control("stop", tx.SERVICE)
         tx.restore()
         self.assertTrue(self.units[tx.SERVICE]["active"])
@@ -53,7 +53,7 @@ class RollbackTests(ModuleFixture):
         m.existing_config().write_bytes(old)
         tx.prepare()
         self.write(m.WORK / "config.toml", (ROOT / "config.example.toml").read_text())
-        tx.arm("update", False, False, "", False, False)
+        tx.arm("update", False, False, "", False)
         m.APP.rename(m.OLD)
         self.binary()
         self.write(m.CONFIG / "config.toml", "new")
@@ -81,7 +81,7 @@ class RollbackTests(ModuleFixture):
         self.units[tx.ASTERISK_VIEW].update(active=True, enabled=True)
         tx.prepare()
         token = m.CONFIG / "app.token"
-        tx.arm("installieren", True, True, str(token), True, False)
+        tx.arm("installieren", True, True, str(token), True)
         self.install()
         self.control("stop", tx.ASTERISK_VIEW)
         self.control("disable", tx.ASTERISK_VIEW)

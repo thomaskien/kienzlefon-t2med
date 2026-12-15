@@ -2,9 +2,9 @@
 
 Ein PHP-CLI-Prozess unter systemd liefert Weboberfläche und API. Die App-Telefonie läuft über einen einzigen Control-v2-Dienstzugang zu Kienzlefon ab 3.2. Der eigenständige AMI-Monitor arbeitet unabhängig davon.
 
-Mit Fon 3.2 und Middleware 1.8.1 bestätigt `UnifiedControl` die Telefonrechte über `phone_access` und prüft das Verzeichnis je Revision und Laufzeit. `PhoneSelection` speichert pro Anlage, Installation und pseudonymem Benutzer die Nummer, Instanz, Sitzung und den Hash des Auswahlwerts in der geschützten SQLite-Datenbank. `CallDesk` trennt Ereignisse und offene Aufträge nach dieser Sitzung. Ein Wechsel verwirft den bisherigen Zugriff. Verbindungen zu Fon verwenden die Sitzungs- und Instanzheader sowie bei Aufträgen die aktuelle Revision. Die [App-Schnittstelle](TELEFONIE-3.2-APP.md) trennt GDT und Rufgruppen von der Telefonwahl.
+Mit Fon 3.2 und Middleware ab 1.8.1 bestätigt `UnifiedControl` die Telefonrechte über `phone_access` und prüft das Verzeichnis je Revision und Laufzeit. `PhoneSelection` speichert pro Anlage, Installation und pseudonymem Benutzer die Nummer, Instanz, Sitzung und den Hash des Auswahlwerts in der geschützten SQLite-Datenbank. `CallDesk` trennt Ereignisse und offene Aufträge nach dieser Sitzung. Ein Wechsel verwirft den bisherigen Zugriff. Verbindungen zu Fon verwenden die Sitzungs- und Instanzheader sowie bei Aufträgen die aktuelle Revision. Die [App-Schnittstelle](TELEFONIE-3.2-APP.md) trennt GDT und Rufgruppen von der Telefonwahl.
 
-Die Middleware prüft die Anlagen- und Installationskennung über `GET /control/v2/connection`. Die persönlichen Telefone stammen nur aus dem aktuellen Fon-Verzeichnis. Für Telefonaktionen gelten ausschließlich die effektiven Rechte unter `phone_access.permissions` im Modus `directory`. Bei fehlender Freigabe, ungültiger Instanz oder unerreichbarer Anlage bleiben Aktionen gesperrt. `clients` enthält bei Fon ausschließlich Rufgruppenberechtigungen ohne zugeordnete Nebenstelle. `TelephonyControl` nutzt `/control/v2/plant/` und `/control/v2/routing/`. Die dort verwendete Nutzdatenstruktur der Version 1 bleibt erhalten. `/control/v2/statistics` liefert den vollständigen Tagesstand. `/control/v2/occupancy` dient der Belegungsprüfung. Alle Aufrufe verwenden dasselbe Ziel, dieselbe Quelladresse und denselben Dienstzugang. Die Praxis-App verwendet weiterhin die Middleware unter `/api/v1`.
+Die Middleware prüft die Anlagen- und Installationskennung über `GET /control/v2/connection`. Die persönlichen Telefone stammen nur aus dem aktuellen Fon-Verzeichnis. Für Telefonaktionen gelten ausschließlich die effektiven Rechte unter `phone_access.permissions` im Modus `directory`. Bei fehlender Freigabe, ungültiger Instanz oder unerreichbarer Anlage bleiben Aktionen gesperrt. `TelephonyControl` liest die Live-Zähler unter `/control/v2/plant/`. `InstallationRouting` prüft die installationsweiten Rechte separat über `/control/v2/routing/access`. `/control/v2/statistics` liefert den vollständigen Tagesstand. `/control/v2/occupancy` dient der Belegungsprüfung. Alle Aufrufe verwenden dasselbe Ziel, dieselbe Quelladresse und denselben Dienstzugang. Die Praxis-App spricht nur mit der Middleware.
 
 Standardquelle ist ein persistenter SQLite-Patientenbestand; die Go-Binary `libexec/fhir-importer` erneuert ihn nach einem T2med-Aufruf atomar. APS-Abfragen laufen nur im ausdrücklich konfigurierten Altbetrieb. Die Middleware hält den Anrufzustand und den Lookup-Cache im Arbeitsspeicher. Rufgruppenaufträge, persönliche Auswahl und Control-v2-Aufträge liegen in einer eigenen SQLite-Datei.
 
@@ -22,8 +22,9 @@ Es gibt keinen Benutzerlogin und keine CORS-Freigabe. Browser-POSTs benötigen g
 | `GET /healthz` | Dienststatus, Demo und Version. |
 | `GET /api/v1/telephony` | Zeitstempel, AMI-/Stale-Status, Gespräche, Queues, Nebenstellen, Wahl- und Vermittlungsaufträge sowie `call_statistics.today` mit Tageszahl und Wegen. |
 | `GET /api/v1/telephony/overview` | Übersicht nach Telefonievertrag 1.0.2 ohne Patienten oder Gespräche; auch im vollständigen Telefonie-GET enthalten. |
-| `POST /api/v1/extension-routing` | Administrativ erlaubte Änderung an Normal/ROT; dauerhafte UUID und bestätigte Revision. |
-| `GET /api/v1/extension-routing/requests/{id}` | Auftrag aus Journal, auch nach Middleware-Neustart. |
+| `GET /api/v2/extension-routing/access` | Aktueller Zustand und Rechte der Installation für Normal und ROT. |
+| `POST /api/v2/extension-routing` | Mitgliedschaft setzen. Die Middleware ergänzt UUID, Revision, Anlagenlaufzeit und Ablaufdatum. |
+| `GET /api/v2/extension-routing/requests/{request_id}` | Auftrag aus Journal, auch nach Middleware-Neustart. |
 | `POST /api/v1/lookup` | Reine Rufnummernsuche `{number}`; liefert Lookup-ID, Status und Patienten. |
 | `POST /api/v1/patients/search` | Lokale Suche `{query}` nach Name, exakter Patientennummer oder Telefon; maximal 200 Namenstreffer, Telefonkandidaten vollständig. |
 | `POST /api/v1/patient-open` | `{client_id,lookup_id,patient_number,request_id}`; validierten Kandidaten atomar als GDT schreiben. |
@@ -62,16 +63,7 @@ Pro Client veröffentlicht die Middleware `AUFRUFi.gdt` als ID-only-Satztyp 6301
 
 ## Anlagensteuerung und App
 
-`TelephonyControl` pollt den geschützten Control-Dienst alle zwei Sekunden,
-prüft Identität und Schema und lässt Live-Zähler, Routing und unabhängigen
-AMI-Status getrennt ausfallen. Alterswerte enthalten Transport- und Wartezeit;
-ab zehn Sekunden sind die betroffenen Daten unbekannt. AMI-Pings alle drei
-Sekunden bestätigen die Verbindung für den separaten Nebenstellenstatus.
-
-`RoutingJournal` bestätigt die lokale Speicherung vor dem POST. Nach möglichem
-Versand werden offene UUIDs ausschließlich per GET abgefragt; terminale Ergebnisse
-bleiben mindestens sieben Tage, ungewisse Ergebnisse ohne automatische Löschung.
-Die Anlage prüft Freigaben, Revision und letzten Teilnehmer atomar beim Anwenden.
+`TelephonyControl` liest die Zähler alle zwei Sekunden. Ab zehn Sekunden ohne gültigen Stand sind die Daten unbekannt. Die Rufgruppenschaltung funktioniert unabhängig von Live-Zählern, Telefonwahl und GDT. `RoutingJournal` speichert den Auftrag vor dem POST. Offene Ergebnisse werden auf Anfrage per GET mit derselben UUID abgeglichen. Der Dienst prüft die Rechte auch beim Abruf gespeicherter Ergebnisse. Fon prüft Freigaben, Revision und letzten Teilnehmer beim Anwenden.
 
 Der Basis-Bearer authentifiziert die Übersicht und die Rufgruppenrouten. Der App-Proxy nutzt eigene Schlüssel für Patientensuche und Telefonie.
 Ein Bearer-Zugriff fällt niemals in Patienten-, Wahl-, Vermittlungs- oder

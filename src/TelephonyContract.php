@@ -96,10 +96,20 @@ final class TelephonyContract
         }
         return true;
     }
-    public static function command(array $input): array
+    /** The v2 job retains the state machine of v1, without a client identity. */
+    public static function routingJob(array $job): bool
     {
-        if (!self::valid('RoutingCommand',$input) || explode(':',$input['expected_revision'])[1]!==$input['pbx_epoch']) throw new ControlError('invalid_request');
-        ksort($input); return $input;
+        $schema = self::definitions()['RoutingRequest'];
+        unset($schema['properties']['client_id']);
+        $schema['required'] = array_keys($schema['properties']);
+        // The v2 grant can be revoked while the PBX is applying an accepted job.
+        if (($job['error']['code'] ?? null) === 'routing_forbidden') {
+            $error = self::definitions()['Error'];
+            $error['properties']['code'] = ['const'=>'routing_forbidden'];
+            $schema['properties']['error'] = $error;
+            $schema['allOf'][1]['then']['properties']['error'] = $error;
+        }
+        return self::matches($schema, $job, false);
     }
     public static function secret(string $file): string
     {

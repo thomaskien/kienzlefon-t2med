@@ -110,7 +110,7 @@ esac
 
     def status(self, app):
         actual = json.loads(self.invoke("--status"))
-        self.assertEqual(actual["version"], "1.8.1")
+        self.assertEqual(actual["version"], "1.8.2")
         self.assertEqual(actual["funktionen"], {"middleware": True, "app_anbindung": app})
         self.assertEqual(actual, json.loads((self.state / "t2med.json").read_bytes()))
         return actual
@@ -146,10 +146,28 @@ esac
         token = self.config.parent/"calls.token"
         token.write_text("a"*64)
         token.chmod(0o600)
+        import tomllib
+        original = self.config.read_text()
+        expected = tomllib.loads(original)
+        old = original.replace("[app_access]", '[app_access]\nworkplace_mode = "selected"\nallowed_clients = []')
+        old = old.replace("[telephony_control]", '[telephony_control]\nrouting_token_file = "/old.token"\nlegacy_routing = true')
+        self.config.write_text(old)
+        samba = self.fs/"etc/samba/kienzlefon-t2med.conf"
+        samba.parent.mkdir(parents=True, exist_ok=True)
+        samba.write_text("path = "+expected["gdt"]["root"])
+        gdt = self.fs/"srv/kienzlefon-GDT/empfang-1/AUFRUFi.gdt"
+        gdt.parent.mkdir(parents=True, exist_ok=True)
+        gdt.write_bytes(b"synthetic")
         (self.fs/"fail-once").touch()
         self.invoke("--update", code=5)
         self.assertTrue(active.exists() and enabled.exists())
+        self.assertEqual(self.config.read_text(), old)
         self.invoke("--update")
+        updated = tomllib.loads(self.config.read_text())
+        for table in ("app_access","telephony_control","gdt","clients"):
+            self.assertEqual(updated[table], expected[table])
+        self.assertEqual(samba.read_text(), "path = "+expected["gdt"]["root"])
+        self.assertEqual(gdt.read_bytes(), b"synthetic")
         self.assertFalse(active.exists() or enabled.exists())
         self.assertTrue(marker.exists())
         self.assertEqual(token.read_text(),"a"*64)
@@ -173,11 +191,7 @@ esac
 
             def do_POST(self):
                 seen.append((self.command,self.path))
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if set(body) != {"clients","revision"} or body["revision"] != common["revision"]:
-                    self.send_error(409)
-                    return
-                self.do_GET()
+                self.send_error(405)
 
             def do_GET(self):
                 seen.append((self.command,self.path))
@@ -273,7 +287,7 @@ esac
         plan = self.fs / "plan.json"
         self.env["KIENZLE_PLAN"] = str(plan)
         data = {"installer":"1.13","standort":"praxis","registriert":["kienzlefon-app"],
-                "bestand":{"kienzlefon-app":app},"schritte":[{"modul":"t2med","version":"1.8.1","aktion":"installieren"}]}
+                "bestand":{"kienzlefon-app":app},"schritte":[{"modul":"t2med","version":"1.8.2","aktion":"installieren"}]}
         plan.write_text(json.dumps(data))
         self.invoke("--pruefen")
         self.assertFalse(self.config.exists())

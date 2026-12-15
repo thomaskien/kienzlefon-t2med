@@ -1,5 +1,23 @@
 # Änderungen
 
+## [1.8.2](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.2) · 15. Dezember 2026
+
+### Normal und ROT ohne Arbeitsplatzbindung
+
+- Angemeldete Nutzer der Praxis-App können Nebenstellen bei Normal und ROT an- und abmelden, auch ohne eigenes Telefon oder GDT-Ziel. Der gemeinsame Monitor zeigt die bestätigte Teilnahme an.
+- Die Middleware prüft das Dienstrecht `routing`, die zentrale Fernsteuerung und die Freigabe je Nebenstelle, Gruppe und Richtung. Das letzte Mitglied einer Gruppe bleibt geschützt.
+- Geht eine Antwort verloren, wird der Auftragsstatus über die gespeicherte Kennung abgefragt. Fehlt der App diese Kennung, liest sie den Gruppenstand neu. Die Schaltung wird nie automatisch wiederholt.
+
+### Update und Berechtigungen
+
+Ein [direktes Update auf 1.8.2](docs/INSTALLATION.md#update-auf-182) ist von 1.8.1 und 1.5.8 möglich. Die bestehende Control-v2-Kopplung, die persönliche Telefonwahl, GDT-Ziele und Samba-Freigaben bleiben erhalten.
+
+**Bisherige Bedienerlisten entfallen.** Das Recht `routing` gilt für alle angemeldeten Nutzer der freigegebenen App, auch bei einer zuvor leeren oder eingeschränkten Liste. Ohne dieses Dienstrecht bleibt die Schaltung gesperrt.
+
+Für die [neue Rufgruppenschaltung](docs/TELEFONIE-STEUERUNG.md) werden Kienzlefon ab 3.2.3 und die Praxis-App ab 3.9.9 benötigt. Wer die Schaltung nutzt, sollte die drei Pakete gemeinsam einplanen und in der Reihenfolge **Fon → Middleware → App** aktualisieren. Bei gemischten Ständen bleibt die Schaltung gesperrt.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-t2med/releases/download/v1.8.2/t2med-1.8.2.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-t2med/releases/download/v1.8.2/t2med-1.8.2.tar.gz.sha256)
+
 ## [1.8.1](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.1) · 15. Dezember 2026
 
 ### Änderungen seit dem GitHub-Release 1.5.8
@@ -14,7 +32,7 @@
 
 **Die Middleware lässt sich direkt von 1.5.8 auf 1.8.1 aktualisieren.** Eine Zwischenversion ist nicht erforderlich.
 
-Wer von Kienzlefon 2.7 kommt und die App-Telefonie nutzen möchte, aktualisiert zuerst auf [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2), dann die Middleware auf 1.8.1. Anschließend [Control v2 für die Praxis-App einrichten und prüfen](docs/INSTALLATION.md#update-von-158-auf-181). Eine bereits aktive freie Telefonwahl bleibt erhalten.
+Wer von Kienzlefon 2.7 kommt und die App-Telefonie nutzen möchte, aktualisiert zuerst auf [Kienzlefon 3.2.2](https://github.com/thomaskien/kienzlefon/releases/tag/v3.2.2), dann die Middleware auf 1.8.1. Anschließend [Control v2 für die Praxis-App einrichten und prüfen](docs/INSTALLATION.md#freie-telefonwahl-mit-kienzlefon-32). Eine bereits aktive freie Telefonwahl bleibt erhalten.
 
 ## Entwicklung zwischen 1.5.8 und 1.8.1
 

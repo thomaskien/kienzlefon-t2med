@@ -4,6 +4,6 @@ namespace Kienzlefon;
 
 final class Version
 {
-    public const CURRENT = '1.8.1';
+    public const CURRENT = '1.8.2';
     public const AUTHOR = 'Dr. Thomas Kienzle';
 }

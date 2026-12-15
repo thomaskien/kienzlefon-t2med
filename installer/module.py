@@ -312,8 +312,6 @@ def check(action, app, handoff):
         for section in (control, current.get("app_access", {})):
             if section.get("enabled"):
                 require(private_key(Path(section.get("token_file", ""))), "Privater Control- oder App-Schlüssel fehlt.")
-        if control.get("routing_token_file"):
-            require(private_key(Path(control["routing_token_file"])), "Privater Rufgruppenschlüssel fehlt.")
     platform_check()
     # Binding or pin repair must be possible with the previous endpoint offline.
     # The installer checks occupancy on the verified candidate before activation.

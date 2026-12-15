@@ -38,7 +38,7 @@ class PackageTests(unittest.TestCase):
                         'installer/kienzlefon-t2med.service', 'installer/check-app-counters.php', 'installer/samba.php',
                         'bin/check-telephony-control.php', 'installer/ami_connection.py']
             required += ['src/' + name + '.php' for name in
-                         ('CallContract', 'CallDesk', 'CallStatistics', 'ControlError', 'ControlTransport', 'RoutingJournal',
+                         ('CallContract', 'CallDesk', 'CallStatistics', 'ControlError', 'ControlTransport', 'InstallationRouting', 'RoutingJournal',
                           'TelephonyContract', 'TelephonyControl')]
             required += ['clients/' + name for name in
                          ('install-linux.sh', 'install-macos.sh', 'install-windows.ps1',

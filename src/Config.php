@@ -83,6 +83,9 @@ final class Config
         $c['call_statistics'] ??= $defaults['call_statistics'];
         $c['telephony_control'] ??= $defaults['telephony_control'];
         $c['app_access'] ??= $defaults['app_access'];
+        // Older files can still contain workstation policy. It grants no rights.
+        unset($c['app_access']['allowed_clients'], $c['app_access']['workplace_mode'],
+            $c['telephony_control']['routing_token_file'], $c['telephony_control']['legacy_routing']);
         if (array_diff(array_keys($c), array_keys($defaults))) throw new \InvalidArgumentException('Unbekannter Konfigurationsbereich.');
         foreach ($defaults as $key => $values) {
             if (!isset($c[$key]) || !is_array($c[$key])) throw new \InvalidArgumentException("Konfigurationsbereich fehlt: $key");
@@ -181,8 +184,7 @@ final class Config
         $unified = $control['mode'] === 'unified';
         if ($unified) {
             ControlTransport::validateEndpoint($control);
-            if (!$control['enabled'] || !CallContract::uuid($control['installation_id'], true)
-                || $control['legacy_routing'] || $control['routing_token_file'] !== '') {
+            if (!$control['enabled'] || !CallContract::uuid($control['installation_id'], true)) {
                 throw new \InvalidArgumentException('Control v2 benötigt eine feste Installation und genau einen Dienstzugang.');
             }
         } elseif (!in_array($control['mode'],['legacy','statistics_only'],true) || $control['installation_id'] !== ''
@@ -191,14 +193,7 @@ final class Config
         }
         self::text($control['pbx_id'],128,true);
         if ($control['enabled'] && !TelephonyContract::valid('PbxId',$control['pbx_id'])) throw new \InvalidArgumentException('Feste Anlagenkennung erforderlich.');
-        if (!is_array($app['allowed_clients']) || !array_is_list($app['allowed_clients']) || !is_array($app['allowed_networks']) || !array_is_list($app['allowed_networks']) || ($app['enabled'] && !$app['allowed_networks'])) throw new \InvalidArgumentException('App-Clientliste und erlaubtes Quellnetz erforderlich.');
-        if (!in_array($app['workplace_mode'], ['fon','selected'], true) || !is_bool($control['legacy_routing']) ||
-            !is_string($control['routing_token_file']) || ($control['legacy_routing'] && $control['routing_token_file'] === '')) {
-            throw new \InvalidArgumentException('Ungültige Rufgruppenkopplung oder Arbeitsplatzbeschränkung.');
-        }
-        foreach ($app['allowed_clients'] as $id) {
-            if (!TelephonyContract::valid('ClientId', $id)) throw new \InvalidArgumentException('Ungültige App-Arbeitsplatzkennung.');
-        }
+        if (!is_array($app['allowed_networks']) || !array_is_list($app['allowed_networks']) || ($app['enabled'] && !$app['allowed_networks'])) throw new \InvalidArgumentException('Erlaubtes App-Quellnetz erforderlich.');
         foreach ($app['allowed_networks'] as $net) {
             if (!is_string($net)) throw new \InvalidArgumentException('Ungültiges App-Netz.');
             $parts=explode('/',$net);
@@ -206,7 +201,6 @@ final class Config
         }
         if ($control['enabled'] && $s['enabled'] && $control['pbx_id']!==$s['pbx_id']) throw new \InvalidArgumentException('Steuerung und Statistik müssen dieselbe Anlagenkennung verwenden.');
         $paths=[$control['token_file'],$app['token_file'],$control['request_database']];
-        if ($control['routing_token_file'] !== '') $paths[] = $control['routing_token_file'];
         foreach ($paths as $path) {
             self::text($path,2048);
             if (!preg_match('~^/[a-zA-Z0-9_./-]+$~D',$path) || str_ends_with($path,'/') || preg_match('~(?:^|/)\\.{1,2}(?:/|$)~',$path) || is_link($path)) throw new \InvalidArgumentException('Dienstdaten benötigen absolute eigene Dateipfade.');
@@ -224,11 +218,6 @@ final class Config
             try { $keys[]=TelephonyContract::secret($config[$section]['token_file']); }
             catch (\Throwable) { throw new \InvalidArgumentException('Dienstschlüssel für '.$section.' fehlt, ist nicht lesbar oder nicht mit Modus 0600 geschützt.'); }
         }
-        $routing = $config['telephony_control']['routing_token_file'] ?? '';
-        if ($config['telephony_control']['enabled'] && $routing !== '') {
-            try { $keys[] = TelephonyContract::secret($routing); }
-            catch (\Throwable) { throw new \InvalidArgumentException('Der private Rufgruppenschlüssel fehlt oder benötigt Modus 0600.'); }
-        }
         if ($config['app_access']['enabled']) {
             try {
                 foreach (['.workplace', '.lookup'] as $suffix) {
@@ -238,7 +227,7 @@ final class Config
             } catch (\Throwable) { throw new \InvalidArgumentException('App-Schlüssel fehlt oder benötigt Modus 0600.'); }
         }
         if (count($keys) !== count(array_unique($keys)) || in_array($config['ami']['secret'], $keys, true)) {
-            throw new \InvalidArgumentException('App, AMI, Lese-, Gesprächs- und Rufgruppenzugänge benötigen getrennte Schlüssel.');
+            throw new \InvalidArgumentException('App, AMI, Lese- und Gesprächszugänge benötigen getrennte Schlüssel.');
         }
     }
     private static function resolvedPath(string $path): string

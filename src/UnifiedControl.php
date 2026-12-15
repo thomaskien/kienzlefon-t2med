@@ -11,7 +11,6 @@ final class UnifiedControl
     private \Closure $send;
     private array $control;
     private ?float $at = null;
-    private array $routing = [];
     private array $permissions = [];
     private array $rows = [];
     private bool $directoryMode = false;
@@ -30,19 +29,6 @@ final class UnifiedControl
         $this->send = \Closure::fromCallable($transport ?? (new ControlTransport($this->control))->request(...));
     }
 
-    public static function checkRouting(array $clients): void
-    {
-        CallContract::check(array_is_list($clients) && count($clients) <= 512);
-        $seen = [];
-        foreach ($clients as $row) {
-            $id = $row['client_id'] ?? null;
-            CallContract::check(TelephonyContract::valid('ClientId',$id) && !isset($seen[$id])
-                && ($row['extension'] ?? null) === '' && ($row['permissions'] ?? null) === ['routing']
-                && count($row) === 3);
-            $seen[$id] = true;
-        }
-    }
-
     public static function connection(array $response, array $control): array
     {
         $b = $response['body'] ?? null;
@@ -56,10 +42,7 @@ final class UnifiedControl
         foreach (['pbx_id','installation_id'] as $key) {
             if ($control[$key] !== '' && $control[$key] !== $b[$key]) throw new ControlError('pbx_mismatch');
         }
-        foreach (['clients','permissions','pending'] as $key) {
-            CallContract::check(is_array($b[$key] ?? null) && array_is_list($b[$key]));
-        }
-        foreach ($b['pending'] as $id) CallContract::check(TelephonyContract::valid('ClientId',$id));
+        CallContract::check(is_array($b['permissions'] ?? null) && array_is_list($b['permissions']));
         foreach ($b['permissions'] as $right) CallContract::check(in_array($right, ['read','dial','transfer','routing','statistics','live','directory'],true));
         if (array_key_exists('phone_access',$b)) {
             $access = $b['phone_access'];
@@ -69,7 +52,7 @@ final class UnifiedControl
                 && (!$rights || in_array('read',$rights,true))
                 && !array_diff($rights, ['read','dial','transfer']) && !array_diff($rights, $b['permissions']));
         }
-        self::checkRouting($b['clients']);
+        unset($b['clients'], $b['pending']);
         return $b;
     }
 
@@ -105,30 +88,20 @@ final class UnifiedControl
         return [$rows,$instances];
     }
 
-    private function accept(array $c, array $directory): void
+    private function accept(array $c, ?array $directory): void
     {
         $active = ($c['phone_access']['mode'] ?? '') === 'directory';
         CallContract::check(!$this->directoryMode || $active);
-        [$rows,$instances] = self::parseDirectory($c,$directory,$active);
-        $rightsForPhones = $active ? $c['phone_access']['permissions'] : [];
-        $policy = $this->config['app_access'];
-        $restricted = $policy['workplace_mode'] === 'selected' || $policy['allowed_clients'] !== [];
-        $routing = [];
-        if (in_array('routing',$c['permissions'],true)) {
-            foreach ($c['clients'] as $row) {
-                $id = $row['client_id'];
-                if (!$restricted || in_array($id,$policy['allowed_clients'],true)) $routing[] = $id;
-            }
-        }
-        if ($this->revision !== $c['revision'] || $this->epoch !== $c['pbx_epoch'] || $routing !== $this->routing
-            || $instances !== $this->instances || $rightsForPhones !== $this->phoneRights || !$this->available()) {
+        [$rows,$instances] = $directory === null ? [[],[]] : self::parseDirectory($c,$directory,$active);
+        $rightsForPhones = $active && $directory !== null ? $c['phone_access']['permissions'] : [];
+        if ($this->revision !== $c['revision'] || $this->epoch !== $c['pbx_epoch']
+            || $instances !== $this->instances || $rightsForPhones !== $this->phoneRights || !$this->current()) {
             $this->invalidate();
         }
         $this->directoryMode = $active;
         $this->instances = $instances;
         $this->phoneRights = $rightsForPhones;
         $this->permissions = $c['permissions'];
-        $this->routing = $routing;
         $this->rows = array_values($rows);
         $this->epoch = $c['pbx_epoch'];
         $this->revision = $c['revision'];
@@ -138,7 +111,7 @@ final class UnifiedControl
     private function invalidate(): void
     {
         ++$this->generation;
-        $this->permissions = $this->rows = $this->routing = $this->instances = $this->phoneRights = [];
+        $this->permissions = $this->rows = $this->instances = $this->phoneRights = [];
         $this->statistics = $this->at = $this->revision = $this->epoch = null;
         ($this->changed)();
     }
@@ -149,9 +122,11 @@ final class UnifiedControl
         $this->reading = true;
         return ($this->send)('GET','/control/v2/connection',null)->then(function ($response) {
             $c = self::connection($response,$this->control);
-            CallContract::check($c['available'] && in_array('directory',$c['permissions'],true));
+            CallContract::check($c['available']);
             if ($c['revision'] !== $this->revision || $c['pbx_epoch'] !== $this->epoch) $this->invalidate();
-            return $this->read('directory',$c)->then(function ($directory) use ($c) {
+            // An installation with only routing rights has no phone directory to probe.
+            $directory = in_array('directory',$c['permissions'],true) ? $this->read('directory',$c) : resolve(null);
+            return $directory->then(function ($directory) use ($c) {
                 $this->accept($c,$directory);
                 if (!in_array('statistics',$c['permissions'],true)) {
                     $this->statistics = null;
@@ -173,7 +148,7 @@ final class UnifiedControl
 
     public function permits(string $right, ?string $epoch = null): bool
     {
-        return $this->available() && ($epoch === null || $epoch === $this->epoch) && in_array($right,$this->permissions,true);
+        return $this->current() && ($epoch === null || $epoch === $this->epoch) && in_array($right,$this->permissions,true);
     }
     public function phoneRights(): array { return $this->available() ? $this->phoneRights : []; }
 
@@ -229,21 +204,17 @@ final class UnifiedControl
             });
         });
     }
-    public function available(): bool { return $this->at !== null && microtime(true)-$this->at < 10; }
+    public function available(): bool { return $this->permits('directory'); }
+    private function current(): bool { return $this->at !== null && microtime(true)-$this->at < 10; }
     public function directory(): array { return $this->available() ? [$this->rows,$this->at] : [[],null]; }
     public function stop(): void { $this->invalidate(); }
     public function statistics(): ?array
     {
         $today = $this->statistics['today'] ?? null;
         $date = (new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
-        return $this->available() && ($today['date'] ?? null) === $date
+        return $this->permits('statistics') && ($today['date'] ?? null) === $date
             && abs(time() - (TelephonyContract::timestamp($today['as_of'] ?? null) ?? 0)) <= 30 ? $this->statistics : null;
     }
-    public function routingClients(): array
-    {
-        return $this->available() ? $this->routing : [];
-    }
-
     public function occupancy(?array $expected = null): PromiseInterface
     {
         return ($this->send)('GET','/control/v2/connection',null)->then(function ($response) use ($expected) {
@@ -262,13 +233,23 @@ final class UnifiedControl
     public function verify(): PromiseInterface
     {
         return $this->poll()->then(function ($c) {
-            CallContract::check($c !== null && $this->available());
+            CallContract::check($c !== null && $this->current());
             $plant = new TelephonyControl($this->config,false,$this->send);
             $checks = [];
             if (in_array('live',$c['permissions'],true)) {
                 $checks[] = $plant->refresh()->then(fn()=>CallContract::check($plant->verifiedFor($c['pbx_epoch'])));
             }
-            if (in_array('routing',$c['permissions'],true)) $checks[] = $plant->workplaces();
+            // Routing is optional. A mixed installation can still use calls and counters.
+            $routing = 'routing_forbidden';
+            if (in_array('routing',$c['permissions'],true)) {
+                $checks[] = $plant->routing()->access()->then(
+                    static function ($access) use (&$routing, $c) {
+                        $routing = $access['pbx_epoch'] !== $c['pbx_epoch'] ? 'pbx_restarted'
+                            : ($access['reason_code'] ?? ($access['routing_control']['available'] ? 'available' : 'state_unavailable'));
+                    },
+                    static function () use (&$routing) { $routing = 'state_unavailable'; }
+                );
+            }
             if (in_array('statistics',$c['permissions'],true)) CallContract::check($this->statistics() !== null);
             // Keep the number of simultaneous TLS handshakes bounded on small PBX hosts.
             $ready = all($checks);
@@ -276,9 +257,11 @@ final class UnifiedControl
                 $ready = $ready->then(fn()=> $this->phone((string)array_key_first($this->instances),CallContract::session())
                     ->snapshot()->then(fn($desk)=>CallContract::check($desk['available'] === true)));
             }
-            return $ready->then(fn()=>$this->occupancy($c))->then(fn($channels)=>['channels'=>$channels,'clients'=>count($this->routing),
-                'pending'=>$c['pending'],'permissions'=>$c['permissions'],'phones'=>count($this->instances),
-                'directory_mode'=>$this->directoryMode,'phone_permissions'=>$this->phoneRights]);
+            return $ready->then(fn()=>$this->occupancy($c))->then(function ($channels) use ($c, &$routing) {
+                return ['channels'=>$channels,'routing'=>$routing,'permissions'=>$c['permissions'],
+                    'phones'=>count($this->instances),'directory_mode'=>$this->directoryMode,
+                    'phone_permissions'=>$this->phoneRights];
+            });
         });
     }
 }

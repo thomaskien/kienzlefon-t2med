@@ -23,7 +23,7 @@ class AppSetup(unittest.TestCase):
             configured = tomllib.loads(config.read_text())
             original["app_access"]["enabled"] = True
             self.assertEqual(configured, original)
-            self.assertEqual(configured["app_access"]["allowed_clients"], [])
+            self.assertNotIn("allowed_clients", configured["app_access"])
             self.assertIn("http://127.0.0.1:8766", proxy.read_text())
             first = config.read_bytes(), proxy.read_bytes()
             prepare()
@@ -33,7 +33,7 @@ class AppSetup(unittest.TestCase):
             allowed = tomllib.loads(config.read_text())["app_access"]["allowed_networks"]
             self.assertEqual(allowed, original["app_access"]["allowed_networks"] + ["192.0.2.15/32"])
 
-    def test_repair_preserves_app_workplace_policy_and_checks_pbx(self):
+    def test_repair_discards_old_workplace_policy_and_checks_pbx(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             config, proxy, policy = root/'config.toml', root/'proxy.php', root/'policy.json'
@@ -44,7 +44,8 @@ class AppSetup(unittest.TestCase):
                 policy.write_text(json.dumps(expected))
                 subprocess.run(prepare, check=True, capture_output=True)
                 saved = json.loads(subprocess.check_output(["php", "-r", "echo json_encode(require $argv[1]);", proxy]))
-                self.assertEqual({key: saved[key] for key in expected}, expected)
+                self.assertEqual(saved["pbx_id"], "praxis-a")
+                self.assertFalse({"clients","workplace_mode"} & saved.keys())
             policy.write_text(json.dumps(dict(pbx_id="andere-praxis")))
             refusal = subprocess.run(prepare, capture_output=True, text=True)
             self.assertNotEqual(refusal.returncode, 0)

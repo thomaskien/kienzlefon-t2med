@@ -1,4 +1,4 @@
-# Persönliche Telefonwahl mit Kienzlefon 3.2 und Middleware 1.8.1
+# Persönliche Telefonwahl mit Kienzlefon 3.2 und Middleware ab 1.8.1
 
 ## Einrichtung und Zuständigkeit
 
@@ -67,4 +67,4 @@ Die Middleware antwortet bei bestätigtem Auftrag mit HTTP 200 und dem projizier
 | 503/504 oder fehlender Status | Anzeige und Aktionen sperren, mit derselben Auswahl neu verbinden. |
 | 409 `gdt_unassigned`, `gdt_ambiguous` | Nur Aktenaufruf gesperrt. Telefonie bleibt verfügbar. |
 
-Den bisherigen Basis-Bearer, `/api/v1/extension-routing/workplaces` und die gesondert bestätigte Bedienerkennung ausschließlich für die bisherigen Rufgruppenrechte verwenden. Eine Telefonwahl erteilt keine Schaltrechte. Live-Zähler und Statistik verbleiben in der Übersicht. Bei `rueckruf_tel_grund` bleibt der Auslöser Teil des Textfeldes `grund`.
+Die [Rufgruppensteuerung](TELEFONIE-STEUERUNG.md) verwendet den Basis-Bearer und den Anlagenbezug unter `/api/v2/extension-routing`. Die Telefonwahl bleibt davon unabhängig. Live-Zähler und Statistik verbleiben in der Übersicht. Bei `rueckruf_tel_grund` bleibt der Auslöser Teil des Textfeldes `grund`.

@@ -68,6 +68,7 @@ src/ControlTransport.php
 src/FhirImport.php
 src/Gdt.php
 src/HttpApi.php
+src/InstallationRouting.php
 src/UnifiedControl.php
 src/PatientDirectory.php
 src/Patients.php

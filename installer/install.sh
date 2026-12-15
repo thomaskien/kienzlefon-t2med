@@ -35,7 +35,6 @@ SMB_WAS_ACTIVE=0
 APP_EXISTED=0
 SWITCH_SOURCE=0
 KEEP_UNIT=0
-LEGACY_FON=0
 
 usage() {
     cat <<'EOF'
@@ -348,9 +347,7 @@ if [ "$FULL_LOCAL" -eq 1 ]; then
     [ -x "$FON_PYTHON" ] && "$FON_PYTHON" -IBm kienzlefon.t2med_counters --help >/dev/null 2>&1 ||
         fail "Für die lokale Einrichtung zuerst Kienzlefon 2.6.10 oder neuer mit --kombi --mit-t2med installieren."
     fon_counters describe > "$WORK_DIR/fon-before.json"
-    if php -r '$v=json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR); exit(($v["routing_pairing_version"]??null) === 1 ? 0 : 1);' "$WORK_DIR/fon-before.json"; then
-        T2MED_FON_INVENTORY=1
-    fi
+    T2MED_FON_INVENTORY=1
 fi
 export T2MED_FON_INVENTORY
 
@@ -385,6 +382,7 @@ else
     [ -t 0 ] || missing "Erstkonfiguration benötigt ein interaktives Terminal."
     run_configure interactive "$PLANNED_CONFIG" "" "$AMI_SNAPSHOT"
 fi
+APP_POLICY=$(run_configure clean-app-policy "$PLANNED_CONFIG")
 run_configure validate "$PLANNED_CONFIG"
 # A running managed instance may own this port during an update. Check again
 # after its normal update stop below; never stop a foreign listener for this test.
@@ -398,26 +396,7 @@ fi
 if [ "$FULL_LOCAL" -eq 1 ]; then
     fon_counters describe --middleware "$PLANNED_CONFIG" > "$WORK_DIR/fon-info.json"
     run_configure prepare-counters "$PLANNED_CONFIG" "$WORK_DIR" "$CONFIG_DIR/control.token"
-    FON_WORK=$WORK_DIR
-    if ! fon_counters plan --work "$WORK_DIR" 2>"$WORK_DIR/fon-plan.err"; then
-        # With the old digest in both slots, Fon accepts only an already registered
-        # external writer. Never apply this probe or promote an unverified key.
-        [ -f "$WORK_DIR/check-legacy-writer" ] || { cat "$WORK_DIR/fon-plan.err" >&2; exit 1; }
-        proof=$WORK_DIR/writer-proof
-        mkdir -m 0700 "$proof"
-        cp "$WORK_DIR/fon-info.json" "$proof/"
-        cp -p "$WORK_DIR/control.sha256" "$proof/control.sha256"
-        cp -p "$WORK_DIR/control.sha256" "$proof/routing.sha256"
-        fon_counters plan --work "$proof" || { cat "$WORK_DIR/fon-plan.err" >&2; exit 1; }
-        LEGACY_FON=1
-        FON_WORK=$WORK_DIR/legacy-plan
-        mkdir -m 0700 "$FON_WORK"
-        cp "$WORK_DIR/fon-info.json" "$FON_WORK/"
-        cp -p "$WORK_DIR/control.sha256" "$FON_WORK/routing.sha256"
-        cp -p "$WORK_DIR/routing.sha256" "$FON_WORK/control.sha256"
-        fon_counters plan --work "$FON_WORK" || { cat "$WORK_DIR/fon-plan.err" >&2; exit 1; }
-        run_configure retain-routing-key "$PLANNED_CONFIG" "$CONFIG_DIR/counters.token"
-    fi
+    fon_counters plan --work "$WORK_DIR"
 fi
 GDT_ROOT=$(run_configure paths "$PLANNED_CONFIG" | sed -n '1p')
 [ -n "$GDT_ROOT" ] || fail "GDT-Root konnte nicht ermittelt werden."
@@ -439,9 +418,9 @@ if [ "$LINK_LOCAL_APP" = yes ] || [ -n "$APP_SOURCE_IP" ]; then
         runuser -u www-data -- php -r '
             $v = require $argv[1];
             if (!is_array($v)) exit(1);
-            $policy = array_intersect_key($v, array_flip(["clients","workplace_mode","pbx_id"]));
+            $policy = array_intersect_key($v, array_flip(["pbx_id"]));
             echo json_encode((object)$policy, JSON_THROW_ON_ERROR);
-        ' "$PHONE_CONFIG" > "$app_policy" || fail "App-Berechtigungen für Rufgruppen und GDT konnten nicht gelesen werden."
+        ' "$PHONE_CONFIG" > "$app_policy" || fail "Anlagenkennung der App konnte nicht gelesen werden."
     fi
 fi
 if [ "$T2MED_UNIFIED" = 1 ] && [ "$ACTION" != update ]; then
@@ -501,7 +480,7 @@ fi
 if [ "$PBX_LOCATION" = remote ] && [ -n "$EXISTING_CONFIG" ]; then
     /usr/bin/php "$STAGE/bin/check-connections.php" --config="$EXISTING_CONFIG" --idle
 fi
-SERVICE_WAS_ACTIVE=$(transaction arm "$ACTION" "$SKIP_SAMBA" "$LINK_LOCAL_APP" "$SERVICE_TOKEN" "$SWITCH_SOURCE" "$LEGACY_FON")
+SERVICE_WAS_ACTIVE=$(transaction arm "$ACTION" "$SKIP_SAMBA" "$LINK_LOCAL_APP" "$SERVICE_TOKEN" "$SWITCH_SOURCE")
 export DEBIAN_FRONTEND=noninteractive
 if [ "$SKIP_SAMBA" -eq 0 ] && ! command -v smbd >/dev/null 2>&1; then
     apt-get update
@@ -603,14 +582,8 @@ if [ "${FULL_LOCAL:-0}" -eq 1 ]; then
         [ ! -e "$CONFIG_DIR/control.token" ] && [ ! -L "$CONFIG_DIR/control.token" ] || fail "Control-Schlüssel wurde zwischenzeitlich angelegt."
         publish_phone_file "$WORK_DIR/control.token" "$CONFIG_DIR/control.token" "$SERVICE_USER" 0600
     fi
-    if [ -f "$WORK_DIR/routing.token" ]; then
-        target="$CONFIG_DIR/routing.token"
-        if [ "$FON_WORK" != "$WORK_DIR" ]; then target="$CONFIG_DIR/counters.token"; fi
-        [ ! -e "$target" ] && [ ! -L "$target" ] || fail "Dienstschlüssel wurde zwischenzeitlich angelegt."
-        publish_phone_file "$WORK_DIR/routing.token" "$target" "$SERVICE_USER" 0600
-    fi
     touch "$WORK_DIR/fon-applying"
-    fon_counters apply --work "$FON_WORK"
+    fon_counters apply --work "$WORK_DIR"
 fi
 if [ -n "${SERVICE_TOKEN:-}" ]; then
     if [ ! -e "$SERVICE_TOKEN" ] && [ ! -L "$SERVICE_TOKEN" ]; then
@@ -638,7 +611,9 @@ if [ -n "${SERVICE_TOKEN:-}" ]; then
         publish_phone_file "$WORK_DIR/webconfig" "$PHONE_CONFIG" root 0644
     fi
 fi
-if [ "${KEEP_UNIT:-0}" -eq 0 ]; then
+# Keep an existing unit and configuration on update, except for the verified removal
+# of obsolete policy fields. The transaction backs up the original TOML first.
+if [ "${KEEP_UNIT:-0}" -eq 0 ] || [ "${APP_POLICY:-}" = cleaned ]; then
     install -o root -g "$SERVICE_USER" -m 0640 "$PLANNED_CONFIG" "$CONFIG_FILE"
 fi
 # Full validation needs the provisioned 0600 keys and the service identity.
@@ -682,10 +657,6 @@ read_app_status() {
 if [ "$MODE" != standard ]; then
     [ -f "$WEB_PROXY" ] && [ -f "$PHONE_CONFIG" ] && run_configure app-enabled "$CONFIG_FILE" ||
         fail "Die angeforderte App-Anbindung ist unvollständig."
-fi
-if [ -f "$WORK_DIR/control-sync.json" ]; then
-    /usr/bin/php "$APP_DIR/installer/control-v2.php" sync "$PLANNED_CONFIG"
-    runuser -u "$SERVICE_USER" -- /usr/bin/php "$APP_DIR/bin/check-telephony-control.php" --config="$CONFIG_FILE"
 fi
 if [ "$ACTIVE" -eq 1 ] && [ -f "$WEB_PROXY" ] && [ -f "$PHONE_CONFIG" ] &&
     { [ "$MODE" != standard ] || grep -Fqx '// Kienzlefon Installer: t2med' "$PHONE_CONFIG"; } &&

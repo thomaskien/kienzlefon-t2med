@@ -129,7 +129,6 @@ button:disabled{cursor:default}
 .routing-options label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
 .routing-options input{width:16px;height:16px;margin:0;accent-color:#087c68}
 .routing-options label:has(input:disabled){cursor:default;color:#75847e}
-.routing-pending{font-size:11px;color:#786019}
 .control-counters{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 14px;font-size:12px}
 .control-counters>span{padding:5px 9px;border:1px solid #d7dfdb;border-radius:20px;background:#f7faf8;color:#365c4d}
 .control-counters>span:focus{outline:2px solid #087c68;outline-offset:2px}

@@ -82,6 +82,7 @@ class TomlInstallerTests(unittest.TestCase):
                 result, target = self.run_config_plan(root, connection=connection, reconfigure=interactive,
                                                       terminal=interactive, answers='\n' * 20)
                 self.assertEqual(existing.read_bytes(), original)
+                before['app_access'].pop('allowed_clients', None)
                 before['ami'].update(host=export['host'], port=export['port'], username=export['username'],
                                      secret=export['secret'], tls=True)
                 if interactive:
@@ -118,7 +119,7 @@ class TomlInstallerTests(unittest.TestCase):
             self.assertNotIn('/telepraxis-app.php?', result.stderr)
             self.assertNotIn('benutzer=201', result.stderr)
             self.assertNotIn('Name des Bearbeiters', result.stderr)
-            self.assertEqual(config['app_access']['allowed_clients'], [])
+            self.assertNotIn('allowed_clients', config['app_access'])
             paths = subprocess.check_output(['php', str(CONFIGURE), 'paths', str(target)], text=True).splitlines()
             self.assertEqual(paths, ['/srv/kienzlefon-GDT', '202'])
             for hidden in ('AMI-Host', 'AMI-Port', 'AMI-Benutzer', 'AMI-Secret', 'AMI CA-Datei', 'FHIR CA-Datei', 'Client-ID:', config['ami']['secret']):
@@ -172,8 +173,8 @@ class TomlInstallerTests(unittest.TestCase):
             self.assertIn('2) 202 [inaktiv]', result.stderr)
             self.assertEqual(saved['clients'], {'202': dict(label='202', extension='202', directory='202')})
             self.assertEqual(saved['telephony']['inactive_extensions'], ['201'])
-            # Removing a GDT client must preserve an explicit App routing restriction.
-            self.assertEqual(saved['app_access']['allowed_clients'], ['201'])
+            # GDT targets remain independent of old App routing lists.
+            self.assertNotIn('allowed_clients', saved['app_access'])
             self.assertNotIn('benutzer=201', result.stderr)
 
     def test_empty_export_allows_later_setup_and_explicit_fhir_ca(self):

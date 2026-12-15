@@ -4,7 +4,7 @@
 
 ## Gemeinsamer Monitor mit Control v2
 
-Die Übersicht zeigt die aktuellen Nebenstellen und die freigegebenen Zähler. Das persönliche Telefon wird in der Praxis-App ausgewählt. Im gemeinsamen Monitor gibt es keine Einrichtung über Arbeitsplatz, IP-Adresse oder URL-Parameter. Dort sind keine persönlichen Gespräche sichtbar. Auch die Auswahl eines GDT-Ziels in T2med ändert das eigene Telefon nicht.
+Die Übersicht zeigt die aktuellen Nebenstellen und die freigegebenen Zähler. Der Monitor zeigt Normal und ROT nur an. Die [Rufgruppen](TELEFONIE-STEUERUNG.md) werden in der Praxis-App geschaltet. Dort wählt jeder sein eigenes Telefon aus. Im gemeinsamen Monitor gibt es keine Einrichtung über Arbeitsplatz, IP-Adresse oder URL-Parameter. Dort sind keine persönlichen Gespräche sichtbar. Auch die Auswahl eines GDT-Ziels in T2med ändert das eigene Telefon nicht.
 
 ## Eigenständiger AMI-Monitor mit Patientensuche
 

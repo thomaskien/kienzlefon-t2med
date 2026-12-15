@@ -1,5 +1,4 @@
-"""Real Fon 2.6.11 HTTP service and PHP middleware, isolated queue inventory and SQLite."""
-import datetime as dt
+"""Real Fon Control v2 HTTP service and PHP middleware, isolated queue inventory and SQLite."""
 import hashlib
 import json
 import os
@@ -12,7 +11,6 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,8 +18,8 @@ from test_middleware import AMIServer, wait_for
 
 ROOT = Path(__file__).resolve().parents[2]
 FON = Path(os.environ.get("KIENZLEFON_SOURCE", ROOT.parent / "kienzlefon"))
-SCOPE = "/api/v1/extension-routing/workplaces"
-ROUTING = "/api/v1/extension-routing"
+ROUTING = "/api/v2/extension-routing"
+SCOPE = ROUTING + "/access"
 
 
 class QueuePlant:
@@ -58,39 +56,47 @@ class RoutingPairing(unittest.TestCase):
         from kienzlefon.telephony_control import Journal
         from kienzlefon.telephony_policy import Membership, RoutingPolicy
 
-        if not hasattr(RoutingPolicy, "permitted_clients"):
-            self.skipTest("Fon 2.6.11 erforderlich")
         from kienzlefon.control_api import ControlServer, ControlService, encode_credentials
+        from kienzlefon import directory
+        if not hasattr(ControlService, "routing_access"):
+            self.skipTest("Lokaler Fon-Stand mit Rufgruppenvertrag v2 erforderlich")
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.pbx = "praxis-test"
         credentials = self.root/"identities.json"
-        self.identities = {}
         self.secrets = {}
-        for id_, rights in (("reader", set()), ("writer", None), ("app", None)):
-            secret = secrets.token_hex(32)
-            self.secrets[id_] = secret
-            (self.root/id_).write_text(secret)
-            (self.root/id_).chmod(0o600)
-            if id_ != "app":
-                self.identities[id_] = (hashlib.sha256(secret.encode()).hexdigest(), rights)
-
-        def save_credentials():
-            credentials.write_text(encode_credentials(self.identities))
-            credentials.chmod(0o600)
-        self.save_credentials = save_credentials
-        save_credentials()
-        template = load_config(FON/"config/kienzlefon.toml.example")
-        allow = Membership(True, True, True, True)
-        groups = {"201": {"normal": allow, "specialist": Membership()},
-                  "202": {"normal": allow, "specialist": allow}}
-        config = replace(template, phone_names={"201": "Empfang"}, routing_policy=RoutingPolicy(True, groups),
-                         asterisk=replace(template.asterisk, first_queue_extension=201, queue_extension_count=2),
+        for role in ("link","app"):
+            self.secrets[role] = secrets.token_hex(32)
+            (self.root/role).write_text(self.secrets[role])
+            (self.root/role).chmod(0o600)
+        credentials.write_text(encode_credentials({"reader": secrets.token_hex(32)}))
+        credentials.chmod(0o600)
+        source = self.root/"fon.toml"
+        source.write_text((FON/"config/kienzlefon.toml.example").read_text().replace("CHANGE_ME_MAIN_NUMBER","4923311234"))
+        template = load_config(source)
+        book = directory.initial(template, {"KFX_PHONE_IN_SIP_NUMBER":"4923311234"})
+        book.phones.clear()
+        book.phones["201"] = directory.Phone("201", "Empfang")
+        book.phones["300"] = directory.Phone("300", "Hausbesuch", "external", mobile="01716543210", caller_id="main")
+        groups = {number:{route:Membership(True, number=="201", True, True)
+                          for route in ("normal","specialist")} for number in ("201","300")}
+        config = replace(template, directory=book, routing_policy=RoutingPolicy(True, groups),
                          control_api=replace(template.control_api, enabled=True, port=0,
                                              pbx_id=self.pbx, credentials_file=credentials))
         self.plant = QueuePlant()
         self.fon = ControlService(config, Journal(self.root/"fon-journal"), self.plant)
+        self.fon.calls = None
+        self.fon.shared_link = {"source":"127.0.0.1"}
+        self.installation, _ = self.fon.links.pair(config, {
+            "code": self.fon.links.issue(config, ["routing"]),
+            "token_sha256": hashlib.sha256(self.secrets["link"].encode()).hexdigest()})
+        self.commands = []
+        submit = self.fon.controller.submit
+        def observed(cfg, identity, command):
+            self.commands.append(dict(command))
+            return submit(cfg, identity, command)
+        self.fon.controller.submit = observed
         self.tick()
         server = ControlServer(self.fon)
         self.serve(server)
@@ -108,10 +114,10 @@ class RoutingPairing(unittest.TestCase):
         self.cfg["clients"] = {}
         self.cfg["telephony"]["extensions"] = {}
         (self.root/"gdt").mkdir()
-        self.cfg["telephony_control"].update(enabled=True, pbx_id=self.pbx, token_file=str(self.root/"reader"),
-            routing_token_file=str(self.root/"writer"), base_url=f"http://127.0.0.1:{server.server_port}",
+        self.cfg["telephony_control"].update(enabled=True, pbx_id=self.pbx, token_file=str(self.root/"link"),
+            mode="unified", installation_id=self.installation, base_url=f"http://127.0.0.1:{server.server_port}",
             request_database=str(self.root/"mw-journal.sqlite"))
-        self.cfg["app_access"].update(enabled=True, token_file=str(self.root/"app"), allowed_clients=[])
+        self.cfg["app_access"].update(enabled=True, token_file=str(self.root/"app"), workplace_mode="selected", allowed_clients=[])
         self.log = open(self.root/"middleware.log","w+")
         self.addCleanup(self.log.close)
         self.process = None
@@ -141,7 +147,7 @@ class RoutingPairing(unittest.TestCase):
                                         cwd=ROOT,stdout=self.log,stderr=self.log)
         def ready():
             try:
-                return self.api("/api/v1/telephony/overview")[1]["routing_control"]["available"]
+                return self.api("/api/v1/bootstrap",auth=False)[0] == 200
             except OSError:
                 if self.process.poll() is not None:
                     self.log.seek(0)
@@ -154,7 +160,9 @@ class RoutingPairing(unittest.TestCase):
         if auth:
             headers["Authorization"] = "Bearer "+self.secrets["app"]
         if seat:
-            headers.update({"X-Kienzlefon-Workplace":seat, "X-Kienzlefon-Pbx-Id":pbx or self.pbx})
+            headers["X-Kienzlefon-Workplace"] = seat
+        if pbx is not False:
+            headers["X-Kienzlefon-Pbx-Id"] = pbx or self.pbx
         req = urllib.request.Request(self.url+path, headers=headers, data=json.dumps(body).encode() if body else None)
         try:
             with urllib.request.urlopen(req,timeout=5) as resp:
@@ -163,88 +171,107 @@ class RoutingPairing(unittest.TestCase):
             with resp:
                 return resp.code, json.load(resp)
 
-    def command(self, seat, member, route="normal"):
-        view = self.api("/api/v1/telephony/overview")[1]["routing_control"]
-        return dict(request_id=str(uuid.uuid4()), client_id=seat, extension="201", route=route, member=member,
-                    pbx_epoch=view["pbx_epoch"], expected_revision=view["revision"],
-                    expires_at=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=25)).isoformat())
+    def access(self):
+        self.tick()
+        status, data = self.api(SCOPE)
+        self.assertEqual(status, 200, data)
+        self.assertEqual((data["schema_version"], data["scope"], data["migration_required"]), (2,"installation",False))
+        for forbidden in ("client_id","installation_id","workplace","01716543210"):
+            self.assertNotIn(forbidden, json.dumps(data))
+        return data
 
-    def test_all_workplaces_directions_and_result_ownership(self):
-        a, b = "platz-a", "platz-b"
-        self.assertFalse({a,b}.intersection(self.cfg["clients"]))
-        self.assertEqual(self.api(SCOPE),(200,dict(schema_version=1,pbx_id=self.pbx,
-                                                  remote_enabled=True,mode="all",client_ids=[])))
+    def change(self, route="normal", member=True):
+        intent = dict(extension="300", route=route, member=member)
+        self.tick()
+        status, response = self.api(ROUTING,intent)
+        self.assertIn(status,[200,202],response)
+        req = response["request"]
+        self.assertNotIn("client_id",req)
+        self.assertEqual(set(self.commands[-1]),set(intent)|{"request_id","expected_revision","expires_at","pbx_epoch"})
+        self.assertEqual(req["request_id"],self.commands[-1]["request_id"])
+        self.tick()
+        path=ROUTING+"/requests/"+req["request_id"]
+        status, data = self.api(path)
+        self.assertEqual(status,200,data)
+        self.assertEqual(data["request"]["state"],"applied",data)
+        self.assertEqual("300" in self.plant.members[route],member)
+        return path
+
+    def test_routing_only_immediate_even_with_empty_or_restricted_old_lists(self):
         self.assertEqual(self.api(SCOPE,auth=False)[0],401)
-        ext = next(e for e in self.api("/api/v1/telephony/overview")[1]["extensions"] if e["id"]=="201")
-        self.assertEqual(ext["label"],"Empfang")
-        self.assertTrue(ext["routing"]["permissions"]["normal"]["can_disable"])
-        self.assertFalse(ext["routing"]["permissions"]["specialist"]["can_enable"])
-        for seat, member in ((a,False),(b,True),(b,False),(a,True)):
-            self.tick()
-            command = self.command(seat,member)
-            self.assertEqual(self.api(ROUTING,command)[0],403)
-            self.assertEqual(self.api(ROUTING,command,seat,"andere-praxis")[0],403)
-            other = a if seat == b else b
-            self.assertEqual(self.api(ROUTING,command,other)[0],403)
-            self.assertEqual(self.api(ROUTING,command,seat)[0],202)
-            result_path = ROUTING+"/requests/"+command["request_id"]
-            def applied():
-                self.tick()
-                return self.api(result_path,seat=seat)[1]["request"]["state"] == "applied"
-            wait_for(applied,timeout=9)
-            self.assertEqual(self.api(result_path,seat=other)[0],403)
-            self.assertEqual(self.api(result_path,seat=seat,pbx="andere-praxis")[0],403)
-            self.assertIn("202",self.plant.members["normal"])
-            self.assertEqual("201" in self.plant.members["normal"],member)
-            def caught_up():
-                self.tick()
-                v=self.api("/api/v1/telephony/overview")[1]
-                return next(e for e in v["extensions"] if e["id"]=="201")["routing"]["normal"] == member
-            wait_for(caught_up)
-        for seat in (a,b):
-            for direction in (True,False):
-                status, reply = self.api(ROUTING,self.command(seat,direction,"specialist"),seat)
-                self.assertEqual(status,403)
-                self.assertIn(reply["error"]["code"],("not_eligible","admin_locked"))
-        self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                 routing_allowlist=(b,)))
-        self.assertEqual(self.api(result_path,seat=a)[0],403)
+        self.assertEqual(self.api(SCOPE,pbx="other")[0],403)
+        self.assertEqual(self.api(SCOPE,pbx=False)[0],200)
+        for previous in ([],["laptop"]):
+            self.cfg["app_access"]["allowed_clients"]=previous
+            self.start()
+            access=self.access()
+            self.assertTrue(access["granted"])
+            self.assertTrue(access["routing_control"]["available"])
+            for route in ("normal","specialist"):
+                self.change(route,True)
+                self.change(route,False)
+        self.assertEqual(len(self.commands),8)
 
-    def test_selected_empty_revoked_readonly_and_legacy(self):
-        a, b = "platz-a", "platz-b"
-        self.cfg["app_access"]["allowed_clients"] = [a,b]
+    def test_no_legacy_commands_invalid_data_or_other_pbx(self):
+        intent=dict(extension="300",route="normal",member=True)
+        for add in ({"client_id":"desk"},{"extension":300},{"member":1},{"route":"ROT"},
+                    {"request_id":"1"},{"expires_at":"old"},{"expected_revision":"r1"}):
+            self.assertEqual(self.api(ROUTING,dict(intent,**add))[0],400)
+        for kwargs, status in ((dict(auth=False),401),(dict(seat="desk"),400),(dict(pbx=False),403),(dict(pbx="other"),403)):
+            self.assertEqual(self.api(ROUTING,intent,**kwargs)[0],status)
+        self.assertEqual(self.api("/api/v1/extension-routing",intent)[0],404)
+        self.assertEqual(self.api("/api/v1/extension-routing/workplaces")[0],404)
+        self.assertEqual(self.commands,[])
+
+    def test_protections_and_result_revocation(self):
+        intent=dict(extension="201",route="normal",member=False)
+        self.assertEqual(self.api(ROUTING,intent)[1]["error"]["code"],"last_member")
+        path=self.change()
         self.start()
-        self.assertEqual(self.api(SCOPE)[1]["client_ids"],[a,b])
-        for ids in ((a,"fon-only"),()):
-            self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                    routing_allowlist=ids))
-            scope = self.api(SCOPE)[1]
-            self.assertEqual((scope["mode"], scope["client_ids"]), ("selected", [a] if ids else []))
-            self.assertEqual(self.api(ROUTING,self.command(b,False),b)[0],403)
-            if ids:
-                selected = self.command(a,False)
-                self.assertEqual(self.api(ROUTING,selected,a)[0],202)
-                result = ROUTING+"/requests/"+selected["request_id"]
-                self.assertEqual(self.api(result,seat=a)[0],200)
-            else:
-                self.assertEqual(self.api(result,seat=a)[0],403)
-        self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,
-                                routing_allowlist=None,remote_enabled=False))
-        self.assertFalse(self.api(SCOPE)[1]["remote_enabled"])
-        self.assertEqual(self.api(ROUTING,self.command(a,False),a)[1]["error"]["code"], "global_disabled")
-        self.fon.config=replace(self.fon.config,routing_policy=replace(self.fon.config.routing_policy,remote_enabled=True))
-        self.cfg["app_access"].update(workplace_mode="selected",allowed_clients=[])
+        self.assertEqual(self.api(path,pbx="other")[0],403)
+        self.assertEqual(self.api(path)[1]["request"]["state"],"applied")
+        cfg=self.fon.config
+        self.fon.links.administer(cfg,"approve",self.installation,None,web_changes={"permissions":{"routing":False}})
+        self.assertFalse(self.access()["granted"])
+        self.assertEqual(self.api(ROUTING,intent)[0],403)
+        self.assertEqual(self.api(path)[0],403)
+        self.assertEqual(len(self.commands),1)
+
+    def test_uncertain_reply_recovered_by_id_after_middleware_restart(self):
+        from kienzlefon.telephony_control import ControlError
+        submit = self.fon.controller.submit
+
+        def lose_after_acceptance(*args):
+            submit(*args)
+            raise ControlError("state_unavailable")
+
+        self.fon.controller.submit = lose_after_acceptance
+        self.tick()
+        status, response = self.api(ROUTING, dict(extension="300", route="normal", member=True))
+        self.assertEqual(status, 202, response)
+        self.assertEqual(response["request"]["state"], "unknown")
+        job = response["request"]["request_id"]
+        self.assertEqual(self.commands[0]["request_id"], job)
         self.start()
-        self.assertEqual(self.api(SCOPE)[1]["mode"],"selected")
-        self.assertEqual(self.api(SCOPE)[1]["client_ids"],[])
-        self.assertEqual(self.api(ROUTING,self.command(a,False),a)[0],403)
-        self.cfg["app_access"]["workplace_mode"]="fon"
-        self.start()
-        self.identities["writer"] = self.identities["writer"][0], set()
-        self.save_credentials()
-        self.assertEqual(self.api(SCOPE)[1]["client_ids"],[])
-        self.assertEqual(self.api(ROUTING,self.command(a,False),a)[0],403)
-        self.cfg["telephony_control"]["routing_token_file"]=""
-        self.start()
-        self.assertEqual(self.api(SCOPE)[0],501)
-        self.assertEqual(self.api(ROUTING,self.command(a,False),a)[1]["error"]["code"],"unknown_client")
+        self.tick()
+        path = ROUTING + "/requests/" + job
+        for _ in range(2):
+            status, result = self.api(path)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result["request"]["state"], "applied")
+        self.assertIn("300", self.plant.members["normal"])
+        self.assertEqual(len(self.commands), 1)
+
+    def test_global_switch_and_direction(self):
+        from kienzlefon.telephony_policy import Membership
+        intent=dict(extension="300",route="normal",member=True)
+        cfg=self.fon.config
+        cfg.routing_policy.members["300"]["normal"]=Membership(True,False,False,True)
+        self.tick()
+        self.assertEqual(self.api(ROUTING,intent)[1]["error"]["code"],"admin_locked")
+        path=self.change("specialist")
+        self.fon.config=replace(cfg,routing_policy=replace(cfg.routing_policy,remote_enabled=False))
+        self.assertFalse(self.access()["remote_enabled"])
+        self.assertEqual(self.api(ROUTING,intent)[1]["error"]["code"],"global_disabled")
+        self.assertEqual(self.api(path)[0],403)
+        self.assertEqual(len(self.commands),1)

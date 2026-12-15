@@ -33,6 +33,9 @@ final class RoutingJournal
                 if (!in_array('paired_pbx', $this->db->query('PRAGMA table_info(routing_requests)')->fetchAll(\PDO::FETCH_COLUMN, 1), true)) {
                     $this->db->exec('ALTER TABLE routing_requests ADD COLUMN paired_pbx TEXT');
                 }
+                if (!in_array('installation_id', $this->db->query('PRAGMA table_info(routing_requests)')->fetchAll(\PDO::FETCH_COLUMN, 1), true)) {
+                    $this->db->exec('ALTER TABLE routing_requests ADD COLUMN installation_id TEXT');
+                }
                 $this->db->exec('COMMIT');
             } catch (\Throwable $error) {
                 $this->db->exec('ROLLBACK');
@@ -42,8 +45,8 @@ final class RoutingJournal
     }
     public function get(string $id): ?array
     {
-        $q=$this->db->prepare('SELECT command,job,paired_pbx FROM routing_requests WHERE id=?'); $q->execute([$id]); $r=$q->fetch(\PDO::FETCH_ASSOC);
-        return $r ? ['paired_pbx'=>$r['paired_pbx'],'command'=>json_decode($r['command'],true,32,JSON_THROW_ON_ERROR),'job'=>json_decode($r['job'],true,32,JSON_THROW_ON_ERROR)] : null;
+        $q=$this->db->prepare('SELECT command,job,paired_pbx,installation_id FROM routing_requests WHERE id=?'); $q->execute([$id]); $r=$q->fetch(\PDO::FETCH_ASSOC);
+        return $r ? ['paired_pbx'=>$r['paired_pbx'],'installation_id'=>$r['installation_id'],'command'=>json_decode($r['command'],true,32,JSON_THROW_ON_ERROR),'job'=>json_decode($r['job'],true,32,JSON_THROW_ON_ERROR)] : null;
     }
 
     public function selection(string $owner): ?array
@@ -70,10 +73,10 @@ final class RoutingJournal
     {
         $this->db->prepare('DELETE FROM phone_selections WHERE owner=? AND selection=?')->execute([$owner,$key]);
     }
-    public function insert(array $command,array $job,float $now,?string $pairedPbx=null): void
+    public function insert(array $command,array $job,float $now,string $pairedPbx,string $installation): void
     {
-        $q=$this->db->prepare('INSERT INTO routing_requests (id,command,job,terminal,updated,paired_pbx) VALUES (?,?,?,0,?,?)');
-        $q->execute([$command['request_id'],json_encode($command,JSON_THROW_ON_ERROR),json_encode($job,JSON_THROW_ON_ERROR),$now,$pairedPbx]);
+        $q=$this->db->prepare('INSERT INTO routing_requests (id,command,job,terminal,updated,paired_pbx,installation_id) VALUES (?,?,?,0,?,?,?)');
+        $q->execute([$command['request_id'],json_encode($command,JSON_THROW_ON_ERROR),json_encode($job,JSON_THROW_ON_ERROR),$now,$pairedPbx,$installation]);
     }
     public function update(array $job,float $now): void
     {
@@ -81,13 +84,9 @@ final class RoutingJournal
         $q=$this->db->prepare('UPDATE routing_requests SET job=?,terminal=?,updated=? WHERE id=? AND terminal=0');
         $q->execute([json_encode($job,JSON_THROW_ON_ERROR),(int)self::terminal($job),$now,$job['request_id']]);
     }
-    public function pending(): array
-    {
-        return $this->db->query('SELECT id FROM routing_requests WHERE terminal=0')->fetchAll(\PDO::FETCH_COLUMN);
-    }
     public function prune(float $now): void
     {
-        $q=$this->db->prepare('DELETE FROM routing_requests WHERE terminal=1 AND updated<?'); $q->execute([$now-604800]);
+        $q=$this->db->prepare('DELETE FROM routing_requests WHERE updated<?'); $q->execute([$now-604800]);
         $this->db->prepare('DELETE FROM call_requests WHERE created<?')->execute([$now-604800]);
     }
     /** Keep identifiers and a keyed fingerprint only. Never persist phone numbers or replay a POST. */

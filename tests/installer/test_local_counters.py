@@ -84,7 +84,7 @@ esac
                             .replace('pbx_id = ""', f'pbx_id = "{pbx}"', 1)
                             .replace("/etc/kienzlefon/control-identities.json", str(self.identities)))
         self.env["PBX"] = pbx
-        self.admin = dict(id="admin-lokal", allowed_clients=["anlagenadmin"], token_sha256="a" * 64)
+        self.admin = dict(id="admin-lokal", allowed_clients=[], token_sha256="a" * 64)
         self.identities.write_text(json.dumps(dict(schema_version=1, identities=[self.admin])))
         self.identities.chmod(0o600)
 
@@ -101,8 +101,7 @@ esac
     def install(self, name):
         work = self.prepare(name)
         self.fon_run("plan", "--work", work)
-        if (work / "routing.token").exists():
-            shutil.copy2(work / "routing.token", self.base / "routing.token")
+        self.assertFalse((work / "routing.token").exists())
         if (work / "control.token").exists():
             self.assertFalse(self.token.exists())
             shutil.copy2(work / "control.token", self.token)
@@ -117,23 +116,14 @@ esac
         new = tomllib.loads(self.mw.read_text())
         for section in ("call_statistics", "telephony_control"):
             old[section].update(enabled=True, pbx_id=pbx)
-        info = json.loads((self.base / "first/fon-info.json").read_text())
-        paired = info.get("routing_pairing_version") == 1
         routing = self.base / "routing.token"
-        if paired:
-            old["telephony_control"]["routing_token_file"] = str(routing)
+        self.assertFalse(routing.exists())
         self.assertEqual(old, new)
         old_fon["anrufstatistik"]["pbx_id"] = pbx
         self.assertEqual(old_fon, tomllib.loads(self.fon.read_text()))
         identities = {v["id"]: v for v in json.loads(self.identities.read_text())["identities"]}
         admin, reader = identities["admin-lokal"], identities["t2med-counters"]
-        if paired:
-            writer = identities["t2med-routing"]
-            self.assertIsNone(writer["allowed_clients"])
-            self.assertNotEqual(self.token.read_bytes(), routing.read_bytes())
-            self.assertEqual(writer["token_sha256"], hashlib.sha256(routing.read_bytes().strip()).hexdigest())
-            self.assertEqual((self.base/"first/routing.sha256").stat().st_mode & 0o777, 0o600)
-            self.assertEqual(routing.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("t2med-routing", identities)
         self.assertEqual(admin, self.admin)
         self.assertEqual(reader["allowed_clients"], [])
         self.assertEqual(reader["token_sha256"], hashlib.sha256(self.token.read_bytes().strip()).hexdigest())
@@ -182,68 +172,17 @@ exec "$TEST_PYTHON" -c 'from kienzlefon.control_setup import main; main()' "$@"
             db.execute("INSERT INTO calls VALUES ('praxis-test', 'synthetic')")
         self.check_install("praxis-test")
 
-    def test_update_preserves_155_reader_and_explicit_app_restriction(self):
-        self.provision_fon("praxis-test", "praxis-test")
-        info = json.loads(self.fon_run("describe", "--middleware", self.mw).stdout)
-        if info.pop("routing_pairing_version", None) != 1:
-            self.skipTest("Fon mit Rufgruppenkopplung erforderlich")
-        old = self.base/"reader-only"
-        old.mkdir(mode=0o700)
-        (old/"fon-info.json").write_text(json.dumps(info))
-        subprocess.run(["php", ROOT/"installer/configure.php", "prepare-counters", self.mw, old, self.token], check=True)
-        shutil.copy2(old/"control.token", self.token)
-        self.fon_run("plan","--work",old)
-        self.fon_run("apply","--work",old)
-        self.mw.write_text(self.mw.read_text().replace("allowed_clients = []", 'allowed_clients = ["desk-a"]'))
-        reader = self.token.read_bytes()
-        previous = json.loads(self.identities.read_text())["identities"]
-        self.install("upgrade")
-        paired = json.loads(self.identities.read_text())["identities"]
-        self.assertTrue(all(item in paired for item in previous))
-        self.assertEqual(self.token.read_bytes(), reader)
-        self.assertEqual(tomllib.loads(self.mw.read_text())["app_access"]["allowed_clients"], ["desk-a"])
-        self.assertFalse(tomllib.loads(self.mw.read_text())["telephony_control"]["legacy_routing"])
-        snapshot = [p.read_bytes() for p in (self.mw, self.identities, self.token, self.base/"routing.token")]
-        self.install("repeat-upgrade")
-        self.assertEqual(snapshot, [p.read_bytes() for p in (self.mw, self.identities, self.token, self.base/"routing.token")])
-
-    def test_legacy_writer_reuses_identity_and_separates_reader(self):
-        self.provision_fon("praxis-test", "praxis-test")
-        if json.loads(self.fon_run("describe", "--middleware", self.mw).stdout).get("routing_pairing_version") != 1:
-            self.skipTest("Fon mit Rufgruppenkopplung erforderlich")
-        secret = b"b" * 64
-        self.token.write_bytes(secret)
-        self.token.chmod(0o600)
-        registered = dict(id="existing-writer", allowed_clients=["desk-a"], token_sha256=hashlib.sha256(secret).hexdigest())
-        self.identities.write_text(json.dumps(dict(schema_version=1, identities=[self.admin, registered])))
-        prefix, ctrl = self.mw.read_text().split("[telephony_control]", 1)
-        self.mw.write_text(prefix + "[telephony_control]" + ctrl.replace("enabled = false", "enabled = true", 1)
-                           .replace('pbx_id = ""', 'pbx_id = "praxis-test"', 1))
-        work = self.prepare("old-writer")
-        shell = (ROOT/"installer/install.sh").read_text()
-        plan = shell.split("    FON_WORK=$WORK_DIR",1)[1].split('\nfi\nGDT_ROOT=',1)[0]
-        script = """set -eu
-fon_counters() { "$PYTHON" -m kienzlefon.t2med_counters "$@" --config "$FON_CONFIG"; }
-run_configure() { php "$CONFIGURE" "$@"; }
-FON_WORK=$WORK_DIR
-""" + plan + '\nfon_counters apply --work "$FON_WORK"'
-        subprocess.run(["sh","-ec",script],cwd=FON,env=dict(self.env, WORK_DIR=str(work), CONFIG_DIR=str(self.base),
-            PYTHON=sys.executable, FON_CONFIG=str(self.fon), PLANNED_CONFIG=str(work/"config.toml"),
-            CONFIGURE=str(ROOT/"installer/configure.php")),capture_output=True,check=True)
-        updated = tomllib.loads((work/"config.toml").read_text())
-        control = updated["telephony_control"]
-        self.assertTrue(control["legacy_routing"])
-        self.assertEqual(control["routing_token_file"], str(self.token))
-        self.assertEqual(control["token_file"], str(self.base/"counters.token"))
-        identities = {v["id"]: v for v in json.loads(self.identities.read_text())["identities"]}
-        self.assertEqual(identities["existing-writer"], registered)
-        self.assertEqual(identities["t2med-counters"]["allowed_clients"], [])
-        self.assertNotIn("t2med-routing", identities)
-        shutil.copy2(work/"routing.token", self.base/"counters.token")
-        shutil.copyfile(work/"config.toml", self.mw)
-        self.install("repeat-legacy")
-        self.assertEqual(self.token.read_bytes(), secret)
-        self.assertEqual(tomllib.loads(self.mw.read_text()), updated)
+    def test_counters_never_provision_a_writer_for_old_handoffs(self):
+        self.provision_fon("praxis-test", "")
+        work = self.base/"old-pair"
+        work.mkdir(mode=0o700)
+        info = json.loads(self.fon_run("describe","--middleware",self.mw).stdout)
+        info["routing_pairing_version"] = 1
+        (work/"fon-info.json").write_text(json.dumps(info))
+        subprocess.run(["php", ROOT/"installer/configure.php", "prepare-counters",self.mw,work,self.token],check=True)
+        self.assertTrue((work/"control.sha256").exists())
+        self.assertFalse((work/"routing.sha256").exists())
+        self.assertFalse((work/"routing.token").exists())
 
     def test_older_describe_only_prepares_reader(self):
         self.provision_fon("praxis-test", "")
@@ -254,7 +193,7 @@ FON_WORK=$WORK_DIR
         (work/"fon-info.json").write_text(json.dumps(info))
         subprocess.run(["php", ROOT/"installer/configure.php","prepare-counters",self.mw,work,self.token],check=True)
         self.assertFalse((work/"routing.sha256").exists())
-        self.assertEqual(tomllib.loads(self.mw.read_text())["telephony_control"]["routing_token_file"], "")
+        self.assertNotIn("routing_token_file", tomllib.loads(self.mw.read_text())["telephony_control"])
 
     def test_conflicts_dialplan_and_rollback(self):
         self.provision_fon("praxis-test", "")

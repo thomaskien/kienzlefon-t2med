@@ -47,11 +47,9 @@ final class PracticeApp
     /** GDT is attested separately by the App proxy, never inferred from the chosen phone. */
     private static function gdtTarget(array $config, string $extension): array
     {
-        $access = $config['app_access'];
-        $restrict = $access['workplace_mode'] === 'selected' || $access['allowed_clients'];
         $ids = [];
         foreach ($config['clients'] as $id=>$row) {
-            if ($row['extension'] === $extension && (!$restrict || in_array((string)$id,$access['allowed_clients'],true))) {
+            if ($row['extension'] === $extension) {
                 $ids[] = (string)$id;
             }
         }

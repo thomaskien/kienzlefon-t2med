@@ -28,8 +28,6 @@ class Source(http.server.BaseHTTPRequestHandler):
         self.server.auth.append(self.headers.get('Authorization'))
         if self.headers.get('Authorization') != 'Bearer '+self.server.secret: return self.reply({},401)
         if self.path.endswith('/capabilities'): return self.reply(self.server.caps)
-        if '/requests/' in self.path:
-            job=self.server.jobs.get(self.path.rsplit('/',1)[-1]);return self.reply({'request':job,'error':None})
         if self.path != '/control/v1/state': self.server.unexpected.append(self.path); return self.reply({},404)
         if self.server.mode=='redirect':
             self.send_response(302);self.send_header('Location',f'http://127.0.0.1:{self.server.server_port}/forbidden-redirect');self.end_headers();return
@@ -40,24 +38,16 @@ class Source(http.server.BaseHTTPRequestHandler):
         if self.server.mode=='bad-id': state['pbx_id']='another-pbx'
         return self.reply(state)
     def do_POST(self):
-        self.server.posts+=1
-        if self.headers.get('Authorization') != 'Bearer '+self.server.secret: return self.reply({},401)
-        command=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        state=self.server.state
-        for e in state['extensions']:
-            if e['id']==command['extension']: e['routing'][command['route']]=command['member']
-        revision=state['routing_control']['revision'];state['routing_control']['revision']=revision.rsplit(':',1)[0]+':'+str(int(revision.rsplit(':',1)[1])+1)
-        job={**command,'state':'applied','created_at':stamp(),'updated_at':stamp(),'applied_at':stamp(),'result_revision':state['routing_control']['revision'],'changed':True,'error':None};self.server.jobs[command['request_id']]=job
-        if self.server.lose:
-            self.close_connection=True;self.connection.shutdown(socket.SHUT_RDWR);self.connection.close();return
-        return self.reply({'request':job,'error':None})
+        self.server.posts += 1
+        self.server.unexpected.append(self.path)
+        return self.reply({}, 405)
 
 class ControlIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory(prefix='kf-control-http-');cls.root=Path(cls.temp.name);cls.log=open(cls.root/'middleware.log','w+')
         fixtures=json.loads((ROOT/'docs/telefonie-v1/fixtures.json').read_text())['fixtures'];overview=next(f['body'] for f in fixtures if f['name']=='overview-current')
-        cls.source=http.server.ThreadingHTTPServer(('127.0.0.1',0),Source);cls.source.secret='c'*64;cls.source.auth=[];cls.source.unexpected=[];cls.source.jobs={};cls.source.posts=0;cls.source.lose=False;cls.source.mode='ok'
+        cls.source=http.server.ThreadingHTTPServer(('127.0.0.1',0),Source);cls.source.secret='c'*64;cls.source.auth=[];cls.source.unexpected=[];cls.source.posts=0;cls.source.mode='ok'
         cls.source.state={k:copy.deepcopy(overview[k]) for k in ['schema_version','generated_at','live_counters','routing_control']};cls.source.state.update(pbx_id='practice-test',pbx_epoch=overview['routing_control']['pbx_epoch'],extensions=[{k:copy.deepcopy(e[k]) for k in ['id','label','routing']} for e in overview['extensions']]);cls.baseline=copy.deepcopy(cls.source.state)
         cls.source.caps={'schema_version':1,'pbx_id':'practice-test','features':{'live_counters':True,'routing_control':True,'statistics_events':True},'limits':{'command_ttl_seconds':30,'max_body_bytes':8192,'max_age_ms':10000,'request_retention_seconds':604800}}
         cls.ami=AMIServer()
@@ -105,21 +95,20 @@ class ControlIntegration(unittest.TestCase):
             if mode=='redirect':time.sleep(2.1)
         self.assertEqual(self.source.unexpected,[])
         self.assertTrue(all(x=='Bearer '+self.source.secret for x in self.source.auth))
-    def test_02_lost_reply_restart_idempotency_and_reconciliation(self):
-        v=self.req('/api/v1/telephony/overview')[1];r=v['routing_control'];command={'request_id':str(uuid.uuid4()),'client_id':'empfang-1','extension':'201','route':'normal','member':False,'expected_revision':r['revision'],'pbx_epoch':r['pbx_epoch'],'expires_at':(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=30)).isoformat()}
-        self.source.lose=True;before=self.source.posts;status,result=self.req('/api/v1/extension-routing',command);self.assertEqual(status,202);self.assertIn(result['request']['state'],['accepted','unknown'])
-        wait_for(lambda:self.source.posts==before+1)
-        cls=type(self);cls.process.kill();cls.process.wait(timeout=5);cls.start()
-        status,job=self.req('/api/v1/extension-routing',command);self.assertIn(status,[200,202]);self.assertEqual(self.source.posts,before+1)
-        result=wait_for(lambda:(lambda x:x if x['request']['state']=='applied' else None)(self.req('/api/v1/extension-routing/requests/'+command['request_id'])[1]));self.assertTrue(result['request']['changed']);self.assertEqual(self.source.posts,before+1)
-        self.assertEqual(self.req('/api/v1/extension-routing',{**command,'member':True})[0],409)
-        self.assertEqual((self.root/'requests.sqlite').stat().st_mode&0o777,0o600)
+    def test_02_mixed_legacy_service_is_read_only(self):
+        before=self.source.posts
+        self.assertEqual(self.req('/api/v1/extension-routing/workplaces')[0],404)
+        self.assertEqual(self.req('/api/v2/extension-routing/access')[0],501)
+        target=dict(extension="201",route="normal",member=False)
+        self.assertEqual(self.req('/api/v2/extension-routing',target,headers={'X-Kienzlefon-Pbx-Id':'practice-test'})[0],501)
+        self.assertEqual(self.source.posts,before)
+
     def test_03_service_rotation_and_input_validation(self):
         self.assertEqual(self.req('/api/v1/telephony/overview',headers={'Authorization':'Bearer wrong'})[0],401)
         self.assertEqual(self.req('/api/v1/telephony/overview',headers={'Origin':'https://other.example'})[0],403)
-        self.assertEqual(self.req('/api/v1/extension-routing',{})[0],400)
-        self.assertEqual(self.req('/api/v1/extension-routing',{},headers={'Content-Type':'text/plain'})[0],415)
-        self.assertEqual(self.req('/api/v1/extension-routing',{'junk':'x'*8192})[0],413)
+        self.assertEqual(self.req('/api/v1/extension-routing',{})[0],404)
+        self.assertEqual(self.req('/api/v1/extension-routing',{},headers={'Content-Type':'text/plain'})[0],404)
+        self.assertEqual(self.req('/api/v1/extension-routing',{'junk':'x'*8192})[0],404)
         (self.root/'app.token').write_text('b'*64)
         try:self.assertEqual(self.req('/api/v1/telephony/overview')[0],401)
         finally:(self.root/'app.token').write_text(self.app_secret)

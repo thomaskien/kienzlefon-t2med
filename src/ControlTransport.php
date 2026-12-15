@@ -67,10 +67,15 @@ final class ControlTransport
                 $status=$response->getStatusCode();
                 if ($status>=300 && $status<400) throw new ControlError('state_unavailable');
                 try {
-                    // Preserve the array/object distinction in the authorization list.
-                    $scope = str_ends_with($path, '/routing/workplaces');
-                    $value = json_decode((string)$response->getBody(), !$scope, 32, JSON_THROW_ON_ERROR);
-                    if ($scope) $value = $value instanceof \stdClass ? get_object_vars($value) : null;
+                    $json = (string)$response->getBody();
+                    if ($path === '/control/v2/routing/access' && $status === 200) {
+                        // Numeric keys in a JSON object must not turn it into an authorization list.
+                        $access = json_decode($json, false, 32, JSON_THROW_ON_ERROR);
+                        if (!is_array($access->extensions ?? null) || !is_array($access->routing_control->groups ?? null)) {
+                            throw new ControlError('state_unavailable');
+                        }
+                    }
+                    $value = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
                 } catch(\Throwable) { $value=null; }
                 return ['status'=>$status,'body'=>$value];
             },static function(\Throwable $e) {
